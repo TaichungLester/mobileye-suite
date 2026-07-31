@@ -1,0 +1,26 @@
+# Local IDE state
+.vs/
+.vscode/
+
+# Unrelated experiments and local analysis
+hello_world_s3/
+work/tmp/
+work/xlsx_analysis/
+
+# ESP-IDF build products and local configuration
+**/build/
+**/sdkconfig
+**/sdkconfig.old
+
+# Python caches and generated outputs
+**/__pycache__/
+*.py[cod]
+work/mobileye_test_tools/generated_mobileye_test.txt
+
+# Vendor binaries must be supplied locally
+*.dll
+*.exe
+
+# OS metadata
+.DS_Store
+Thumbs.db
