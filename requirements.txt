@@ -1,0 +1,4 @@
+python-can>=4.4
+cantools>=39.4
+pyserial>=3.5
+pytest>=8.0
