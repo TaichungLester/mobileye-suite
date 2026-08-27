@@ -1,62 +1,75 @@
 # Mobileye Interpreter
 
-Experimental ESP32-S3 firmware and host-side test tools for receiving selected
-Mobileye Classic CAN frames.
+ESP32-S3 Mobileye CAN interpreter for the Waveshare ESP32-S3-RS485-CAN board,
+with an Android BLE receiver application.
+
+## Current implementation
+
+- Receives Mobileye CAN data at 500 kbit/s.
+- Decodes the configured AT35 V1 / V3.7a warning rules.
+- Includes B1-B6 camera annotations:
+  - B1/B2: left camera.
+  - B3/B4: right camera.
+  - B5/B6: front MOIS camera.
+- Outputs AT35 data over RS232 on GPIO2 at 9600 8N1.
+- Provides a 630 warning output on GPIO1 (idle 3.3 V, active 0 V).
+- Stores warning events for 180 days in daily CSV files.
+- Uses filenames in the form `<vehicle>_YYYYMMDD.csv`.
+- Records vehicle ID, event, start/end date and time, duration, speed, and note.
+- Supports BLE file listing, resumable reads, raw CAN snapshots, and live AT35 data.
+- Uses the onboard PCF85063 RTC and supports time synchronization from the app.
 
 ## Repository layout
 
-- `work/mobileye_interpreter`: ESP-IDF firmware.
-- `work/mobileye_test_tools`: Python CAN-frame simulator and EyeCAN replay
-  generator.
+- `firmware/esp32s3`: current ESP-IDF firmware.
+- `android/MobileyeDataReceiver`: current Android BLE receiver.
+- `docs/Mobileye_Interpreter_使用說明.md`: installation and operating guide.
+- `work/mobileye_interpreter`: original firmware prototype retained for history.
+- `work/mobileye_test_tools`: original host-side test tools.
 
-## Current status
-
-The firmware currently:
-
-- Runs the ESP32-S3 TWAI controller in listen-only mode at 500 kbit/s.
-- Receives standard 11-bit CAN frames.
-- Caches CAN IDs `0x700`, `0x760`, `0x610`, `0x620`, and `0x630`.
-- Logs a snapshot every 500 ms.
-
-Signal decoding, legacy output-frame encoding, and BLE notifications are not
-implemented yet.
+Vendor Mobileye manuals, AT35 source spreadsheets, vehicle data, build caches,
+local SDK paths, and credentials are intentionally not included.
 
 ## Firmware build
 
-Install ESP-IDF 5.3, open an ESP-IDF shell, and run:
+Install ESP-IDF 5.5.5, open an ESP-IDF PowerShell, and run:
 
 ```powershell
-Set-Location .\work\mobileye_interpreter
+Set-Location .\firmware\esp32s3
 idf.py set-target esp32s3
 idf.py build
+idf.py -p COM14 flash
 ```
 
-See [the firmware documentation](work/mobileye_interpreter/README.md) for
-wiring and flashing details.
+The custom partition table contains a factory application, two OTA slots, and
+an approximately 9.88 MiB FAT event-log partition.
 
-## Test tools
+## Android build
 
-The dry-run backend requires Python 3.10 or newer and no third-party packages:
+Open `android/MobileyeDataReceiver` in Android Studio, or run:
 
 ```powershell
-python .\work\mobileye_test_tools\mobileye_interpreter_tester.py `
-  --backend dry-run `
-  --mode fixed `
-  --event fcw `
-  --duration 1
+Set-Location .\android\MobileyeDataReceiver
+.\gradlew.bat assembleDebug
 ```
 
-See [the tester documentation](work/mobileye_test_tools/README.md) for EyeCAN
-and Guangcheng USBCAN-II usage.
+Prebuilt firmware and APK packages are published under GitHub Releases.
+
+## Security
+
+The development default BLE application PIN is `630630`. Change this and use
+a unique credential per device before production or fleet deployment. Secure
+Boot, flash/NVS encryption, signed OTA, and per-device provisioning are also
+recommended for production.
 
 ## Safety
 
-This is experimental software. Validate CAN wiring, termination, voltage
-levels, and message behavior on a bench setup before connecting it to a
-vehicle. The firmware uses listen-only mode and is not intended to control
-vehicle systems.
+Validate CAN wiring, termination, voltage levels, isolated interfaces, event
+rules, RTC backup, and output behavior on a bench before installation in a
+vehicle. This project is an interpreter/logger and must not be used to control
+safety-critical vehicle functions.
 
 ## License
 
-No open-source license has been granted yet. The source is publicly visible,
-but all rights remain reserved unless a license is added later.
+No open-source license has been granted. The source is publicly visible, but
+all rights remain reserved unless a license is added later.

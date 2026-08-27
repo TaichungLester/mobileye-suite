@@ -24,3 +24,21 @@ work/mobileye_test_tools/generated_mobileye_test.txt
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Android build products and machine-local settings
+**/.gradle/
+**/.idea/
+**/local.properties
+**/app/build/
+**/dist/
+**/window.xml
+
+# Vehicle and diagnostic exports
+**/test_output/
+*.csv
+!**/partitions.csv
+*.log
+
+# Mobileye source manuals and rule workbooks are not redistributed
+*.pdf
+*.xlsx

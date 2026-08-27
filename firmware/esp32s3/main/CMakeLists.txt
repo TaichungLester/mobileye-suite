@@ -1,0 +1,25 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "at35_formatter.c"
+        "ble_transfer.c"
+        "board_io.c"
+        "config_store.c"
+        "decoder_selftest.c"
+        "event_log.c"
+        "mobileye_decoder.c"
+        "raw_can_ring.c"
+        "rtc_pcf85063.c"
+        "rule_engine.c"
+    INCLUDE_DIRS "."
+    REQUIRES
+        bt
+        esp_driver_gpio
+        esp_driver_i2c
+        esp_driver_twai
+        esp_driver_uart
+        esp_timer
+        fatfs
+        nvs_flash
+        wear_levelling
+)
