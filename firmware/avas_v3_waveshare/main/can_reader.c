@@ -101,6 +101,27 @@ void can_reader_task(void *pvParameters)
 
         if (result == ESP_OK) {
             g_rx_total++;
+
+#if VEHICLE_CAN_DUMP_NEW_IDS
+            // ===== 診斷：每個第一次出現的 ID 印一次 =====
+            {
+                #define SEEN_MAX 48
+                static uint32_t seen[SEEN_MAX];
+                static uint8_t  seen_extd[SEEN_MAX];
+                static int      seen_n = 0;
+                bool found = false;
+                for (int i = 0; i < seen_n; i++)
+                    if (seen[i] == msg.identifier && seen_extd[i] == msg.extd) { found = true; break; }
+                if (!found && seen_n < SEEN_MAX) {
+                    seen[seen_n] = msg.identifier; seen_extd[seen_n] = msg.extd; seen_n++;
+                    ESP_LOGI(TAG, "★ 新 ID #%d: 0x%08lX %s dlc=%d  %02X %02X %02X %02X %02X %02X %02X %02X",
+                             seen_n, (unsigned long)msg.identifier,
+                             msg.extd ? "(29b)" : "(11b)", msg.data_length_code,
+                             msg.data[0], msg.data[1], msg.data[2], msg.data[3],
+                             msg.data[4], msg.data[5], msg.data[6], msg.data[7]);
+                }
+            }
+#endif
             // ================================================================
             // 驗證模式：同時解兩種來源，一趟涵蓋兩種接法
             //   0x18FEBF0B = CAN Reader 輸出（J1939 標準 WSI，÷256）

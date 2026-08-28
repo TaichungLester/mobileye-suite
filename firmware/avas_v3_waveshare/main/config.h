@@ -59,7 +59,7 @@
 // ===== ★ 車型選擇（改這一行切換）=====
 //   0 = XCMG XPT75E3（萬海）  —— 已驗證
 //   1 = SANY STT4500E3-D（亞勁）—— 驗證中
-#define VEHICLE_MODEL           1
+#define VEHICLE_MODEL           0
 
 #define VEHICLE_CAN_BAUDRATE    250000        // 250kbps（兩車型相同）
 #if VEHICLE_MODEL == 0
@@ -79,7 +79,18 @@
 #define SPEED_START             1     // ≥ 此速度進入播放範圍
 #define SPEED_MAX               15    // ≤ 此速度才播；> 此速度靜音
 #define SPEED_MAX_HYST          0     // 上限遲滯=0：playing 時 >15 就停（防抖靠 STOP_DEBOUNCE_MS）
-#define STOP_DEBOUNCE_MS        500   // 掉出範圍後維持多久才真的靜音（防 0/1 抖動）；
+#define STOP_DEBOUNCE_MS        2000  // 掉出範圍後維持多久才真的靜音
+                                      // ★ 2026-08-28 實車：XCMG 停車/低速時車速在 0↔1 之間
+                                      //   每 50~200ms 抖一次，500ms 擋不住 → 播放/靜音狂切換，
+                                      //   每次 → 播放 都讓喇叭從頭重播，聲音行為變得不可預測。
+                                      //   拉到 2000ms：抖動期間維持播放（車確實在動），
+                                      //   真的停穩 2 秒才靜音。
+
+// 靜音指令重送間隔（ms）。
+// ★ 2026-08-28 實車問題：停止指令只送一次，該幀遺失就永遠停不下來。
+//   播放不可重送（S24FS 循環模式下會從頭重播＝爆音），
+//   但「停止」是冪等的，重送無害 → 只對靜音做週期重送。
+#define STOP_REPEAT_MS          300
                                       // 車速=0 持續此時間才算「真的停車」(用來判斷換首)
 
 // 單一音檔：固定播 AW001（客戶只要一個聲音,不輪播）

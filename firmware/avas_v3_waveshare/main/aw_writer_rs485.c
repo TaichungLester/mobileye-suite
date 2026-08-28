@@ -42,12 +42,29 @@ static void aw_send(uint8_t folder, uint8_t volume)
     f[5] = f[0] ^ f[1] ^ f[2] ^ f[3] ^ f[4];
     f[6] = 0x02;
 
+    uart_flush_input(AW_UART_PORT);                 // 清掉舊資料，避免讀到上一次的回覆
     gpio_set_level(AW_RS485_DE_GPIO, 1);            // 發送
     esp_rom_delay_us(50);
     uart_write_bytes(AW_UART_PORT, (const char *)f, 7);
     uart_wait_tx_done(AW_UART_PORT, pdMS_TO_TICKS(50));
     esp_rom_delay_us(100);                          // 等最後一個 bit 送完
     gpio_set_level(AW_RS485_DE_GPIO, 0);            // 回接收
+
+    // ---- 讀喇叭回覆（診斷）----
+    // S24FS 收到 01 51.. 會回 01 52..（2026-06-23 CH340 實測確認）
+    // 本板 RS485 RX(GPIO18) 有接且為隔離 3.3V，可直接驗證指令是否真的送達
+    uint8_t rx[16];
+    int n = uart_read_bytes(AW_UART_PORT, rx, sizeof(rx), pdMS_TO_TICKS(80));
+    if (n > 0) {
+        char hex[3 * 16 + 1]; int q = 0;
+        for (int i = 0; i < n && i < 16; i++) q += sprintf(hex + q, "%02X ", rx[i]);
+        bool ok = (n >= 2 && rx[0] == 0x01 && rx[1] == 0x52);
+        ESP_LOGI(TAG, "送出 %02X %02X %02X %02X %02X %02X %02X → 喇叭回覆(%d): %s%s",
+                 f[0], f[1], f[2], f[3], f[4], f[5], f[6], n, hex, ok ? "✅" : "❓格式不符");
+    } else {
+        ESP_LOGW(TAG, "⚠ 送出 folder=%u vol=%u 但喇叭無回覆 —— 指令可能沒送達",
+                 folder, volume);
+    }
 }
 
 static esp_err_t init_rs485(void)

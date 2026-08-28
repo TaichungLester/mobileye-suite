@@ -77,11 +77,22 @@ void avas_logic_task(void *pvParameters)
         }
         cmd.volume = AW_VOLUME;
 
-        // 5. 只在 audio_id 變化時送（不重送同首,避免循環模式從頭重播=爆音）
-        if (cmd.audio_id != last.audio_id) {
-            xQueueSend(cmd_queue, &cmd, 0);
-            last = cmd;
-            ESP_LOGI(TAG, "%s", cmd.audio_id ? "→ 播放" : "→ 靜音");
+        // 5. 送出命令
+        //    播放：只在切換時送一次（循環模式下重送會從頭重播＝爆音）
+        //    靜音：切換時送，之後每 STOP_REPEAT_MS 重送一次
+        //          （停止是冪等的，重送無害；單一幀遺失就永遠停不下來 —— 實車已發生）
+        {
+            static int64_t last_send_us = 0;
+            bool changed     = (cmd.audio_id != last.audio_id);
+            bool repeat_stop = (cmd.audio_id == 0) &&
+                               ((now - last_send_us) > (STOP_REPEAT_MS * 1000LL));
+            if (changed || repeat_stop) {
+                xQueueSend(cmd_queue, &cmd, 0);
+                last = cmd;
+                last_send_us = now;
+                if (changed) ESP_LOGI(TAG, "%s", cmd.audio_id ? "→ 播放" : "→ 靜音");
+                else         ESP_LOGI(TAG, "→ 靜音（重送）");
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(LOGIC_TASK_PERIOD_MS));
