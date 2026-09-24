@@ -8,7 +8,7 @@
  *    Unplug the master: after 1 s without a foreign 0x760 the kit becomes the master
  *    (0x700 + 0x760 + 0x703 every 74 ms). Plug the master back: the kit yields again.
  *  - Default vehicle speed 8 km/h (no phone needed). Connected-unit mask for 0x760 byte7 is learned
- *    from the JB status 0x123 byte6 (units available), so it works on any camera layout.
+ *    from which side units are transmitting (0x610..0x650 -> bits 1..5), so it works on any camera layout.
  *  - Wi-Fi AP "MobileyeKit" (password mobileye) -> http://192.168.4.1 : speed slider, left/right turn
  *    (yaw rate in 0x703), display tests (0x1FF, same frames as the Shield display simulator), 0x630 tests.
  *
@@ -40,6 +40,8 @@ static bool     g_yawInvert = false;
 static bool     g_gyroReplay = true; static int g_gyroIdx = 0;
 static uint8_t  g_mask = 0x01;                   // 0x760 byte7 (learned)
 static bool     g_maskLearned = false;
+static uint32_t g_slotSeen[6] = {0};             // last time 0x610..0x650 (slot 1..5) was heard
+static uint8_t  g_foreignMask = 0x01;
 static uint32_t g_lastForeign760 = 0, g_foreignCount = 0;
 static uint32_t g_last123 = 0; static uint8_t g_jb123[8] = {0};
 static uint32_t g_last630 = 0; static uint8_t g_cam630[8] = {0};
@@ -77,7 +79,16 @@ static bool sendFrame(uint16_t id, uint8_t len, const uint8_t *d) {
 
 static bool foreignMasterPresent() { return g_lastForeign760 && (millis() - g_lastForeign760) < FOREIGN_MASTER_TIMEOUT_MS; }
 
+static void updateMask() {
+  // JB only acknowledges the units the master declares in 0x760 byte7, so declare every side unit heard on the bus
+  if (foreignMasterPresent()) { g_mask = g_foreignMask; g_maskLearned = true; return; }
+  uint8_t m = 0x01; uint32_t now = millis();
+  for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000) m |= (1 << i);
+  g_mask = m; g_maskLearned = m != 0x01;
+}
+
 static void sendMasterBurst() {
+  updateMask();
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
     if (f.id != 0x700 && f.id != 0x760 && f.id != 0x703) continue;
@@ -97,14 +108,13 @@ static void handleRx() {
   twai_message_t m;
   while (twai_receive(&m, 0) == ESP_OK) {
     g_rxCount++; if (g_echo) printFrame(m, false);
-    if (m.identifier == 0x760) { g_lastForeign760 = millis(); g_foreignCount++; if (m.data_length_code >= 8) { g_mask = m.data[7]; g_maskLearned = true; } }
-    else if (m.identifier == 0x123 && m.data_length_code >= 8) {
-      memcpy(g_jb123, m.data, 8); g_last123 = millis();
-      // JB byte6 low 6 bits = units currently available; master is bit0 (us)
-      uint8_t avail = (m.data[6] & 0x3F) | 0x01;
-      if (!foreignMasterPresent() && avail != 0x01) { g_mask = avail; g_maskLearned = true; }
+    if (m.identifier == 0x760) { g_lastForeign760 = millis(); g_foreignCount++; if (m.data_length_code >= 8) g_foreignMask = m.data[7]; }
+    else if (m.identifier == 0x123 && m.data_length_code >= 8) { memcpy(g_jb123, m.data, 8); g_last123 = millis(); }
+    else if (m.identifier >= 0x610 && m.identifier <= 0x650 && (m.identifier & 0x00F) == 0) {
+      int slot = (m.identifier - 0x600) >> 4;                    // 0x610 -> 1 ... 0x650 -> 5
+      if (slot >= 1 && slot <= 5) g_slotSeen[slot] = millis();
+      if (m.identifier == 0x630 && m.data_length_code >= 8) { memcpy(g_cam630, m.data, 8); g_last630 = millis(); }
     }
-    else if (m.identifier == 0x630 && m.data_length_code >= 8) { memcpy(g_cam630, m.data, 8); g_last630 = millis(); }
   }
 }
 
@@ -135,7 +145,7 @@ function api(q){fetch('/api/'+q).then(r=>r.json()).then(show)}
 function show(j){
  let s='';s+=(j.master?'<span class=ok>本機正在當 master</span>':(j.foreign?'<span class=bad>偵測到真實 master (ME8/ME6)，本機只側錄</span>':'<span class=bad>未當 master</span>'))+'\n';
  s+='JB 0x123: '+j.jb123+(j.jbOk?'  <span class=ok>正常</span>':'  <span class=bad>錯誤/無資料</span>')+'\n';
- s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (已學習)':' (預設)')+'\n';
+ s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (依匯流排上的鏡頭自動學習)':' (只有 master)')+'\n';
  s+='0x630 (MOIS/corner): '+j.cam630+'\n';
  s+='車速 '+j.speed+' km/h  yaw '+j.yaw+' °/s  轉向 '+j.turn+'\nrx '+j.rx+'  tx '+j.tx+'  bus '+j.bus;
  st.innerHTML=s; spv.textContent=j.speed; sp.value=j.speed;
@@ -199,7 +209,7 @@ static void handleLine(String l) {
     case 'Y': g_turnYaw = a.toFloat(); status(); break;
     case 'F': g_force = a.equalsIgnoreCase("on") ? 1 : a.equalsIgnoreCase("off") ? -1 : 0; status(); break;
     case 'E': g_echo = a.toInt() != 0; break;
-    case 'M': g_mask = strtoul(a.c_str(), nullptr, 16); g_maskLearned = true; status(); break;
+    case 'M': { uint8_t m = strtoul(a.c_str(), nullptr, 16); for (int i = 1; i <= 5; i++) g_slotSeen[i] = (m >> i) & 1 ? millis() + 86400000UL : 0; status(); break; }
     default: Serial.println("# ? S Y F E M");
   }
 }
