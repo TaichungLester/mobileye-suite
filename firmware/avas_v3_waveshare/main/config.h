@@ -32,7 +32,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
-#define FIRMWARE_VERSION "3.0.0-ws-rs485can"
+#define FIRMWARE_VERSION "3.1.0-ws-rs485can-ack"
 
 // ===== GPIO 接腳分配 =====
 // 車輛 CAN (TWAI 內建)
@@ -58,8 +58,8 @@
 // ===== 車輛 CAN 參數 =====
 // ===== ★ 車型選擇（改這一行切換）=====
 //   0 = XCMG XPT75E3（萬海）  —— 已驗證
-//   1 = SANY STT4500E3-D（亞勁）—— 驗證中
-#define VEHICLE_MODEL           0
+//   1 = SANY STT4500E3-D（亞勁）—— 已驗證
+#define VEHICLE_MODEL           1
 
 #define VEHICLE_CAN_BAUDRATE    250000        // 250kbps（兩車型相同）
 #if VEHICLE_MODEL == 0
@@ -91,13 +91,23 @@
 //   播放不可重送（S24FS 循環模式下會從頭重播＝爆音），
 //   但「停止」是冪等的，重送無害 → 只對靜音做週期重送。
 #define STOP_REPEAT_MS          300
+
+// ===== 播放閉迴路（2026-09-06 辦公室桌測：ramp 整段沒聲音）=====
+// 播放幀只送一次，喇叭若漏接就整段靜音。加入：
+//   1) 播放幀送出後若沒收到喇叭回覆(01 52)，隔 AW_PLAY_RETRY_MS 再送，最多 AW_PLAY_RETRY_MAX 次
+//      （剛起播 <1s 內重送，從頭重播幾乎聽不出來；有回覆就不重送 → 無爆音）
+//   2) 播放中每 AW_PLAY_VERIFY_MS 用查詢幀(01 53)問一次狀態，喇叭回「停止」才補送播放
+//      （查詢不會重播；喇叭不回覆就不動作，不會亂重送）
+#define AW_PLAY_RETRY_MAX       2
+#define AW_PLAY_RETRY_MS        250
+#define AW_PLAY_VERIFY_MS       1000
                                       // 車速=0 持續此時間才算「真的停車」(用來判斷換首)
 
 // 單一音檔：固定播 AW001（客戶只要一個聲音,不輪播）
 #define AW_TRACK                1
 
 // 音量 0~31（實測上限 31）：目前用 28；上車現場再調 辦公室用5
-#define AW_VOLUME               10
+#define AW_VOLUME               22
 
 // ===== 任務週期 =====
 #define LOGIC_TASK_PERIOD_MS    100        // AVAS 邏輯每 100ms 跑一次
