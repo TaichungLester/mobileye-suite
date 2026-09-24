@@ -44,6 +44,8 @@ static bool     g_maskLearned = false;
 static uint32_t g_slotSeen[6] = {0};             // last time 0x610..0x650 (slot 1..5) was heard
 static uint8_t  g_foreignMask = 0x01;
 static uint8_t  g_declaredMask = 0;             // first mask we ever declared to the JB (JB latches it until power-cycled)
+static uint8_t  g_stickyMask = 0x01;            // every slot ever heard since boot (never shrinks: units reboot slower than the JB)
+static uint32_t g_jbHoldUntil = 0;              // after a JB reboot: hold 0x760 until the known slots are heard again
 static uint32_t g_lastForeign760 = 0, g_foreignCount = 0;
 static uint32_t g_last123 = 0; static uint8_t g_jb123[8] = {0};
 static uint32_t g_last122 = 0; static uint8_t g_jb122[8] = {0};
@@ -86,12 +88,13 @@ static bool sendFrame(uint16_t id, uint8_t len, const uint8_t *d) {
 static inline uint32_t now0() { return millis(); }
 static bool foreignMasterPresent() { return g_lastForeign760 && (millis() - g_lastForeign760) < FOREIGN_MASTER_TIMEOUT_MS; }
 
+static uint8_t liveMask() { uint8_t m = 0x01; uint32_t now = millis(); for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000) m |= (1 << i); return m; }
 static void updateMask() {
-  // JB only acknowledges the units the master declares in 0x760 byte7, so declare every side unit heard on the bus
+  // JB only acknowledges the units the master declares in 0x760 byte7 and latches that at ITS boot,
+  // so declare every side unit ever heard since our boot (sticky), never a shrunk mask
   if (foreignMasterPresent()) { g_mask = g_foreignMask; g_maskLearned = true; return; }
-  uint8_t m = 0x01; uint32_t now = millis();
-  for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000) m |= (1 << i);
-  g_mask = m; g_maskLearned = m != 0x01;
+  g_stickyMask |= liveMask();
+  g_mask = g_stickyMask; g_maskLearned = g_mask != 0x01;
 }
 
 static void sendMasterBurst() {
@@ -116,7 +119,10 @@ static void handleRx() {
   while (twai_receive(&m, 0) == ESP_OK) {
     g_rxCount++; if (g_echo) printFrame(m, false);
     if (m.identifier == 0x760) { g_lastForeign760 = millis(); g_foreignCount++; if (m.data_length_code >= 8) g_foreignMask = m.data[7]; }
-    else if (m.identifier == 0x123 && m.data_length_code >= 8) { memcpy(g_jb123, m.data, 8); g_last123 = millis(); }
+    else if (m.identifier == 0x123 && m.data_length_code >= 8) {
+      if (g_last123 && millis() - g_last123 > 1500) { g_jbHoldUntil = millis() + 8000; Serial.println("# JB came back (rebooted?) - holding 0x760 until the known side units are heard again"); }
+      memcpy(g_jb123, m.data, 8); g_last123 = millis();
+    }
     else if (m.identifier == 0x122 && m.data_length_code >= 8) { memcpy(g_jb122, m.data, 8); g_last122 = millis(); }
     else if (m.identifier >= 0x610 && m.identifier <= 0x650 && (m.identifier & 0x00F) == 0) {
       int slot = (m.identifier - 0x600) >> 4;                    // 0x610 -> 1 ... 0x650 -> 5
@@ -152,7 +158,7 @@ button.on{background:#0a7}button.red{background:#a33}button.yel{background:#a80;
 function setsp(v){sp.value=v;spv.textContent=v;api('set?speed='+v)}
 function api(q){fetch('/api/'+q).then(r=>r.json()).then(show)}
 function show(j){
- let s='';s+=(j.master?'<span class=ok>本機正在當 master</span>':(j.foreign?'<span class=bad>偵測到真實 master (ME8/ME6)，本機只側錄</span>':'<span class=bad>未當 master</span>'))+'\n';
+ let s='';s+=(j.master?'<span class=ok>本機正在當 master</span>':(j.foreign?'<span class=bad>偵測到真實 master (ME8/ME6)，本機只側錄</span>':(j.hold?'<span class=bad>JB 剛重新上電，等待鏡頭回來 (最多 8 秒)</span>':'<span class=bad>未當 master</span>')))+'\n';
  s+='JB 0x123: '+j.jb123+(j.jbOk?'  <span class=ok>正常</span>':'  <span class=bad>錯誤/無資料</span>')+'\n';
  s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (依匯流排上的鏡頭自動學習)':' (只有 master)')+(j.maskStale?'  <span class=bad>遮罩已改變，JB 需重新上電</span>':'')+'\n';
  s+='0x630 (MOIS/corner): '+j.cam630+'\n';
@@ -180,7 +186,7 @@ static void sendStatusJson() {
   String j = "{";
   j += "\"master\":" + String(g_master ? 1 : 0) + ",\"foreign\":" + String(foreignMasterPresent() ? 1 : 0);
   j += ",\"jb123\":\"" + (jbFresh ? hex8(g_jb123) : String("--")) + "\",\"jbOk\":" + String(jbOk ? 1 : 0);
-  j += ",\"mask\":" + String(g_mask) + ",\"maskLearned\":" + String(g_maskLearned ? 1 : 0) + ",\"maskStale\":" + String((g_declaredMask && g_declaredMask != g_mask) ? 1 : 0);
+  j += ",\"mask\":" + String(g_mask) + ",\"maskLearned\":" + String(g_maskLearned ? 1 : 0) + ",\"maskStale\":" + String((g_declaredMask && g_declaredMask != g_mask) ? 1 : 0) + ",\"hold\":" + String(g_jbHoldUntil ? 1 : 0);
   j += ",\"cam630\":\"" + ((g_last630 && millis() - g_last630 < 1500) ? hex8(g_cam630) : String("--")) + "\"";
   j += ",\"speed\":" + String(g_speed) + ",\"yaw\":" + String(fabsf(g_turnYaw), 1) + ",\"turn\":\"" + turn + "\"";
   j += ",\"force\":" + String(g_force) + ",\"invert\":" + String(g_yawInvert ? 1 : 0);
@@ -261,6 +267,10 @@ void loop() {
   }
   // decide master role
   bool wantMaster = g_force == 1 || (g_force == 0 && !foreignMasterPresent() && millis() > BOOT_LISTEN_MS);
+  if (g_jbHoldUntil && (int32_t)(g_jbHoldUntil - millis()) > 0) {
+    if ((liveMask() & g_stickyMask) == g_stickyMask) { g_jbHoldUntil = 0; Serial.println("# all known side units back, resuming 0x760"); }
+    else wantMaster = false;                              // JB is up but a unit is still rebooting: don't let the JB latch a short mask
+  } else g_jbHoldUntil = 0;
   static uint32_t dispOffUntil = 0; static uint8_t lastDisp = 0;
   if ((g_disp[0] | g_disp[1]) == 0 && lastDisp) dispOffUntil = now0() + 1500;   // keep sending zeros for 1.5 s after a test ends
   lastDisp = g_disp[0] | g_disp[1];
