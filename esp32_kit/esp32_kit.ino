@@ -4,7 +4,7 @@
  * Build : arduino-cli, FQBN esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default (USB-OTG)
  *
  * Behaviour
- *  - Plug into the JB CAN-A port. While a real master (ME6/ME8) is sending 0x760 the kit only listens.
+ *  - Plug into the JB CAN-A port. Listens 2.5 s first (learns the side units). While a real master (ME6/ME8) is sending 0x760 the kit only listens.
  *    Unplug the master: after 1 s without a foreign 0x760 the kit becomes the master
  *    (0x700 + 0x760 + 0x703 every 74 ms). Plug the master back: the kit yields again.
  *  - Default vehicle speed 8 km/h (no phone needed). Connected-unit mask for 0x760 byte7 is learned
@@ -27,6 +27,7 @@
 #define PIN_RX 16
 #define DEFAULT_SPEED 8
 #define FOREIGN_MASTER_TIMEOUT_MS 1000
+#define BOOT_LISTEN_MS 2500   // learn which side units exist before the first 0x760: the JB latches the mask it sees first
 
 static WebServer g_http(80);
 static Preferences g_prefs;
@@ -42,6 +43,7 @@ static uint8_t  g_mask = 0x01;                   // 0x760 byte7 (learned)
 static bool     g_maskLearned = false;
 static uint32_t g_slotSeen[6] = {0};             // last time 0x610..0x650 (slot 1..5) was heard
 static uint8_t  g_foreignMask = 0x01;
+static uint8_t  g_declaredMask = 0;             // first mask we ever declared to the JB (JB latches it until power-cycled)
 static uint32_t g_lastForeign760 = 0, g_foreignCount = 0;
 static uint32_t g_last123 = 0; static uint8_t g_jb123[8] = {0};
 static uint32_t g_last630 = 0; static uint8_t g_cam630[8] = {0};
@@ -92,7 +94,7 @@ static void sendMasterBurst() {
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
     if (f.id != 0x700 && f.id != 0x760 && f.id != 0x703) continue;
-    if (f.id == 0x760) { f.data[0] = 0; f.data[1] = 0xAF; f.data[2] = g_speed; f.data[7] = g_mask; }
+    if (f.id == 0x760) { f.data[0] = 0; f.data[1] = 0xAF; f.data[2] = g_speed; f.data[7] = g_mask; if (!g_declaredMask) g_declaredMask = g_mask; }
     if (f.id == 0x703) {
       f.data[0] = 0x80;
       if (g_turnYaw != 0) {
@@ -145,7 +147,7 @@ function api(q){fetch('/api/'+q).then(r=>r.json()).then(show)}
 function show(j){
  let s='';s+=(j.master?'<span class=ok>本機正在當 master</span>':(j.foreign?'<span class=bad>偵測到真實 master (ME8/ME6)，本機只側錄</span>':'<span class=bad>未當 master</span>'))+'\n';
  s+='JB 0x123: '+j.jb123+(j.jbOk?'  <span class=ok>正常</span>':'  <span class=bad>錯誤/無資料</span>')+'\n';
- s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (依匯流排上的鏡頭自動學習)':' (只有 master)')+'\n';
+ s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (依匯流排上的鏡頭自動學習)':' (只有 master)')+(j.maskStale?'  <span class=bad>遮罩已改變，JB 需重新上電</span>':'')+'\n';
  s+='0x630 (MOIS/corner): '+j.cam630+'\n';
  s+='車速 '+j.speed+' km/h  yaw '+j.yaw+' °/s  轉向 '+j.turn+'\nrx '+j.rx+'  tx '+j.tx+'  bus '+j.bus;
  st.innerHTML=s; spv.textContent=j.speed; sp.value=j.speed;
@@ -165,7 +167,7 @@ static void sendStatusJson() {
   String j = "{";
   j += "\"master\":" + String(g_master ? 1 : 0) + ",\"foreign\":" + String(foreignMasterPresent() ? 1 : 0);
   j += ",\"jb123\":\"" + (jbFresh ? hex8(g_jb123) : String("--")) + "\",\"jbOk\":" + String(jbOk ? 1 : 0);
-  j += ",\"mask\":" + String(g_mask) + ",\"maskLearned\":" + String(g_maskLearned ? 1 : 0);
+  j += ",\"mask\":" + String(g_mask) + ",\"maskLearned\":" + String(g_maskLearned ? 1 : 0) + ",\"maskStale\":" + String((g_declaredMask && g_declaredMask != g_mask) ? 1 : 0);
   j += ",\"cam630\":\"" + ((g_last630 && millis() - g_last630 < 1500) ? hex8(g_cam630) : String("--")) + "\"";
   j += ",\"speed\":" + String(g_speed) + ",\"yaw\":" + String(fabsf(g_turnYaw), 1) + ",\"turn\":\"" + turn + "\"";
   j += ",\"force\":" + String(g_force) + ",\"invert\":" + String(g_yawInvert ? 1 : 0);
@@ -238,7 +240,7 @@ void loop() {
     if (s.state == TWAI_STATE_BUS_OFF) twai_initiate_recovery(); else if (s.state == TWAI_STATE_STOPPED) twai_start();
   }
   // decide master role
-  bool wantMaster = g_force == 1 || (g_force == 0 && !foreignMasterPresent());
+  bool wantMaster = g_force == 1 || (g_force == 0 && !foreignMasterPresent() && millis() > BOOT_LISTEN_MS);
   bool wantTx = wantMaster || g_disp[0] || g_disp[1] || g_cam630Test;
   if (wantTx && g_listen) { twaiStart(false); Serial.println("# -> NORMAL (transmitting)"); }
   if (!wantTx && !g_listen) { twaiStart(true); Serial.println("# -> listen-only"); }
