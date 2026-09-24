@@ -283,7 +283,9 @@ void loop() {
   if (g_master && (int32_t)(now - nextBurst) >= 0) { nextBurst = now + ME6_PERIOD_MS; sendMasterBurst(); }
   if (!g_listen && (int32_t)(now - nextAux) >= 0) {           // display / 0x630 tests every 100 ms (like the Shield display simulator)
     nextAux = now + 100;
-    { uint8_t d[8] = {g_disp[0], g_disp[1], 0, 0, 0, 0, 0, 0}; sendFrame(0x1FF, 8, d); }   // always, zeros clear the JB's latched state
+    // 0x1FF only while a display test runs, plus 1.5 s of zeros afterwards to clear the JB's latched state.
+    // Sending 0x1FF continuously broke master recognition when the JB booted (bench, 2026-09-24).
+    if (g_disp[0] || g_disp[1] || (int32_t)(dispOffUntil - now) > 0) { uint8_t d[8] = {g_disp[0], g_disp[1], 0, 0, 0, 0, 0, 0}; sendFrame(0x1FF, 8, d); }
     if (g_cam630Test) {
       static const uint8_t c630[4][8] = {{0}, {0, 0, 0, 1, 1, 0, 0, 0}, {0, 0, 0, 1, 1, 4, 0, 0}, {6, 0, 0, 1, 1, 6, 0, 0}};
       sendFrame(0x630, 8, c630[g_cam630Test]);
