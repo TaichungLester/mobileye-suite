@@ -46,8 +46,15 @@ byte0 = display A on JB Port A (left, the one that also shows the MOIS/corner DZ
 | 6 | 0x40 | red pedestrian (PCW) |
 | 7 | 0x80 | ER, blinking |
 
-The JB latches the connected-unit mask from the first 0x760 it sees after power-up; the kit therefore
-listens 2.5 s before its first frame and power-cycling the JB is needed if the camera layout changes.
+## Junction Box rules learned on the bench
+
+1. The JB must **boot into a running master stream** (0x760 with the full unit mask in byte7). If it boots
+   without a master, or with an incomplete mask, it latches that until the next power cycle.
+   Field procedure: vehicle on (ME8 present) -> plug the kit into CAN-A -> unplug ME8. If the vehicle was
+   powered up with ME8 already removed, cycle IGN once with the kit powered.
+2. The unit mask must never shrink: side units reboot slower than the JB, so the kit keeps every slot ever heard.
+3. 0x1FF must only be sent while a display test is active (plus 1.5 s of zeros to clear). A JB that boots while
+   0x1FF is on the bus does not recognise the master.
 
 ## Hardware
 

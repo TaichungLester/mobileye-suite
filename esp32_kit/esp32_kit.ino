@@ -160,6 +160,7 @@ function api(q){fetch('/api/'+q).then(r=>r.json()).then(show)}
 function show(j){
  let s='';s+=(j.master?'<span class=ok>本機正在當 master</span>':(j.foreign?'<span class=bad>偵測到真實 master (ME8/ME6)，本機只側錄</span>':(j.hold?'<span class=bad>JB 剛重新上電，等待鏡頭回來 (最多 8 秒)</span>':'<span class=bad>未當 master</span>')))+'\n';
  s+='JB 0x123: '+j.jb123+(j.jbOk?'  <span class=ok>正常</span>':'  <span class=bad>錯誤/無資料</span>')+'\n';
+ if(j.master&&j.jb123!='--'&&!j.jbOk){let b0=parseInt(j.jb123.split(' ')[0],16);s+=(b0?'<span class=bad>JB 未承認全部鏡頭：JB 是在沒有 master 或遮罩不完整時開機的，請 IGN 關再開 (kit 保持通電)</span>':'<span class=bad>JB 未承認 master：請 IGN 關再開 (kit 保持通電)</span>')+'\n';}
  s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (依匯流排上的鏡頭自動學習)':' (只有 master)')+(j.maskStale?'  <span class=bad>遮罩已改變，JB 需重新上電</span>':'')+'\n';
  s+='0x630 (MOIS/corner): '+j.cam630+'\n';
  s+='車速 '+j.speed+' km/h  yaw '+j.yaw+' °/s  轉向 '+j.turn+'\nrx '+j.rx+'  tx '+j.tx+'  bus '+j.bus;
