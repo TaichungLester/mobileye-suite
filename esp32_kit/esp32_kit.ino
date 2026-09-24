@@ -83,6 +83,7 @@ static bool sendFrame(uint16_t id, uint8_t len, const uint8_t *d) {
   g_txCount++; if (g_echo) printFrame(m, true); return true;
 }
 
+static inline uint32_t now0() { return millis(); }
 static bool foreignMasterPresent() { return g_lastForeign760 && (millis() - g_lastForeign760) < FOREIGN_MASTER_TIMEOUT_MS; }
 
 static void updateMask() {
@@ -138,9 +139,9 @@ button.on{background:#0a7}button.red{background:#a33}button.yel{background:#a80;
 <button onclick="setsp(0)">0</button><button onclick="setsp(8)">8</button><button onclick="setsp(15)">15</button><button onclick="setsp(25)">25</button></div>
 <h2>轉向 (0x703 yaw rate)</h2><div class="card"><button id="tl" onclick="api('set?turn=left')">左轉</button><button id="tn" onclick="api('set?turn=none')">直行</button><button id="tr" onclick="api('set?turn=right')">右轉</button>
 <br>yaw <input id="yaw" type="number" value="12" style="width:60px"> °/s <button onclick="api('set?yaw='+yaw.value)">套用</button> <button id="inv" onclick="api('set?invert=toggle')">正負號反轉</button></div>
-<h2>顯示器測試 (0x1FF)</h2><div class="card"><small>實測對照 (2026-09-24)：byte0 = 顯示器 A (與 MOIS DZ 同一顆)，byte1 = 顯示器 B，位元相同</small><br>
-顯示器 A：<button class="yel" onclick="api('disp?b0=02&b1=00')">黃車</button><button class="yel" onclick="api('disp?b0=04&b1=00')">黃人</button><button class="red" onclick="api('disp?b0=08&b1=00')">紅車</button><button onclick="api('disp?b0=20&b1=00')">眼睛</button><button class="red" onclick="api('disp?b0=40&b1=00')">紅人</button><button onclick="api('disp?b0=80&b1=00')">ER</button><br>
-顯示器 B：<button class="yel" onclick="api('disp?b0=00&b1=02')">黃車</button><button class="yel" onclick="api('disp?b0=00&b1=04')">黃人</button><button class="red" onclick="api('disp?b0=00&b1=08')">紅車</button><button onclick="api('disp?b0=00&b1=20')">眼睛</button><button class="red" onclick="api('disp?b0=00&b1=40')">紅人</button><button onclick="api('disp?b0=00&b1=80')">ER</button><br>
+<h2>顯示器測試 (0x1FF)</h2><div class="card"><small>實測對照 (2026-09-24)：byte0 = 顯示器 A = JB Port A (左)，byte1 = 顯示器 B = JB Port B (右)，位元相同</small><br>
+顯示器 A (Port A 左)：<button class="yel" onclick="api('disp?b0=02&b1=00')">黃車</button><button class="yel" onclick="api('disp?b0=04&b1=00')">黃人</button><button class="red" onclick="api('disp?b0=08&b1=00')">紅車</button><button onclick="api('disp?b0=20&b1=00')">眼睛</button><button class="red" onclick="api('disp?b0=40&b1=00')">紅人</button><button onclick="api('disp?b0=80&b1=00')">ER</button><br>
+顯示器 B (Port B 右)：<button class="yel" onclick="api('disp?b0=00&b1=02')">黃車</button><button class="yel" onclick="api('disp?b0=00&b1=04')">黃人</button><button class="red" onclick="api('disp?b0=00&b1=08')">紅車</button><button onclick="api('disp?b0=00&b1=20')">眼睛</button><button class="red" onclick="api('disp?b0=00&b1=40')">紅人</button><button onclick="api('disp?b0=00&b1=80')">ER</button><br>
 <button onclick="api('disp?w=off')">全部停止</button><br>
 <b>位元掃描</b> <span id="sw"></span><br><button id="swb" onclick="api('disp?sweep=1')">開始掃描 (每 5 秒一個位元)</button><button onclick="api('disp?sweep=0')">停止掃描</button><br>
 原始 0x1FF: byte0 <input id="b0" value="00" style="width:40px"> byte1 <input id="b1" value="00" style="width:40px"> <button onclick="api('disp?b0='+b0.value+'&b1='+b1.value)">送出</button></div>
@@ -260,7 +261,10 @@ void loop() {
   }
   // decide master role
   bool wantMaster = g_force == 1 || (g_force == 0 && !foreignMasterPresent() && millis() > BOOT_LISTEN_MS);
-  bool wantTx = wantMaster || g_disp[0] || g_disp[1] || g_cam630Test;
+  static uint32_t dispOffUntil = 0; static uint8_t lastDisp = 0;
+  if ((g_disp[0] | g_disp[1]) == 0 && lastDisp) dispOffUntil = now0() + 1500;   // keep sending zeros for 1.5 s after a test ends
+  lastDisp = g_disp[0] | g_disp[1];
+  bool wantTx = wantMaster || g_disp[0] || g_disp[1] || g_cam630Test || (int32_t)(dispOffUntil - now0()) > 0;
   if (wantTx && g_listen) { twaiStart(false); Serial.println("# -> NORMAL (transmitting)"); }
   if (!wantTx && !g_listen) { twaiStart(true); Serial.println("# -> listen-only"); }
   if (g_master != wantMaster) { g_master = wantMaster; Serial.printf("# master role %s\n", g_master ? "TAKEN (no foreign 0x760)" : "RELEASED (foreign master present)"); }
@@ -270,7 +274,7 @@ void loop() {
   if (g_master && (int32_t)(now - nextBurst) >= 0) { nextBurst = now + ME6_PERIOD_MS; sendMasterBurst(); }
   if (!g_listen && (int32_t)(now - nextAux) >= 0) {           // display / 0x630 tests every 100 ms (like the Shield display simulator)
     nextAux = now + 100;
-    if (g_disp[0] || g_disp[1]) { uint8_t d[8] = {g_disp[0], g_disp[1], 0, 0, 0, 0, 0, 0}; sendFrame(0x1FF, 8, d); }
+    { uint8_t d[8] = {g_disp[0], g_disp[1], 0, 0, 0, 0, 0, 0}; sendFrame(0x1FF, 8, d); }   // always, zeros clear the JB's latched state
     if (g_cam630Test) {
       static const uint8_t c630[4][8] = {{0}, {0, 0, 0, 1, 1, 0, 0, 0}, {0, 0, 0, 1, 1, 4, 0, 0}, {6, 0, 0, 1, 1, 6, 0, 0}};
       sendFrame(0x630, 8, c630[g_cam630Test]);

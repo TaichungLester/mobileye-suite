@@ -35,7 +35,7 @@ a JB **Slave** port (it never transmits on the Master port).
 
 ## Side display command 0x1FF (measured on the bench)
 
-byte0 = display A (the one that also shows the MOIS/corner DZ), byte1 = display B, same bit layout:
+byte0 = display A on JB Port A (left, the one that also shows the MOIS/corner DZ), byte1 = display B on JB Port B (right), same bit layout. The JB keeps the last 0x1FF it received, so the kit sends 0x1FF continuously (zeros = no alert).
 
 | bit | value | icon |
 |---|---|---|
