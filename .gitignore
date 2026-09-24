@@ -1,0 +1,8 @@
+build*/
+*.bin
+*.elf
+*.map
+__pycache__/
+*.log
+*.csv
+esp32_canbridge_safe/

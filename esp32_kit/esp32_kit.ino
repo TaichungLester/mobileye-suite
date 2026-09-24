@@ -1,0 +1,249 @@
+/*
+ * esp32_kit - Mobileye Shield+/Fisheye field-test kit (universal, vehicle independent)
+ * Board : Waveshare ESP32-S3-RS485-CAN or ESP32-S3-CAN-2CH (CAN1 = TWAI TX GPIO15 / RX GPIO16) -> JB CAN-A port
+ * Build : arduino-cli, FQBN esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default (USB-OTG)
+ *
+ * Behaviour
+ *  - Plug into the JB CAN-A port. While a real master (ME6/ME8) is sending 0x760 the kit only listens.
+ *    Unplug the master: after 1 s without a foreign 0x760 the kit becomes the master
+ *    (0x700 + 0x760 + 0x703 every 74 ms). Plug the master back: the kit yields again.
+ *  - Default vehicle speed 8 km/h (no phone needed). Connected-unit mask for 0x760 byte7 is learned
+ *    from the JB status 0x123 byte6 (units available), so it works on any camera layout.
+ *  - Wi-Fi AP "MobileyeKit" (password mobileye) -> http://192.168.4.1 : speed slider, left/right turn
+ *    (yaw rate in 0x703), display tests (0x1FF, same frames as the Shield display simulator), 0x630 tests.
+ *
+ * Serial (USB) commands still work: ? status, S <kmh>, Y <deg/s>, F auto|on|off (force master), E 1|0 echo, D 1|0 auto.
+ */
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include "driver/twai.h"
+#include "me6_frames.h"
+
+#define AP_SSID "MobileyeKit"
+#define AP_PASS "mobileye"
+#define PIN_TX 15
+#define PIN_RX 16
+#define DEFAULT_SPEED 8
+#define FOREIGN_MASTER_TIMEOUT_MS 1000
+
+static WebServer g_http(80);
+static Preferences g_prefs;
+
+// ---- state ----
+static bool     g_listen = true;                 // TWAI mode
+static int      g_force = 0;                     // 0 auto, 1 force master, -1 never master
+static uint8_t  g_speed = DEFAULT_SPEED;
+static float    g_turnYaw = 0;                   // deg/s applied while a turn is active (0 = none)
+static bool     g_yawInvert = false;
+static bool     g_gyroReplay = true; static int g_gyroIdx = 0;
+static uint8_t  g_mask = 0x01;                   // 0x760 byte7 (learned)
+static bool     g_maskLearned = false;
+static uint32_t g_lastForeign760 = 0, g_foreignCount = 0;
+static uint32_t g_last123 = 0; static uint8_t g_jb123[8] = {0};
+static uint32_t g_last630 = 0; static uint8_t g_cam630[8] = {0};
+static uint8_t  g_disp[2] = {0, 0};              // 0x1FF byte0/byte1 while display test active
+static int      g_cam630Test = 0;                // 0 off, 1 normal, 2 DZ, 3 FCW
+static bool     g_echo = false;
+static uint32_t g_rxCount = 0, g_txCount = 0, g_t0us = 0;
+static bool     g_master = false;                // currently acting as master
+
+static int16_t degToRaw(float d) { float r = d / -0.00875f; if (r > 32767) r = 32767; if (r < -32768) r = -32768; return (int16_t)r; }
+
+static bool twaiStart(bool listen) {
+  twai_stop(); twai_driver_uninstall();
+  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)PIN_TX, (gpio_num_t)PIN_RX, listen ? TWAI_MODE_LISTEN_ONLY : TWAI_MODE_NORMAL);
+  g.rx_queue_len = 128; g.tx_queue_len = 32;
+  twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
+  twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+  if (twai_driver_install(&g, &t, &f) != ESP_OK) return false;
+  if (twai_start() != ESP_OK) return false;
+  g_listen = listen; return true;
+}
+
+static void printFrame(const twai_message_t &m, bool tx) {
+  char buf[96]; int n = snprintf(buf, sizeof buf, "id = %X, len = %d, data = ", m.identifier, m.data_length_code);
+  for (int i = 0; i < m.data_length_code; i++) n += snprintf(buf + n, sizeof buf - n, "%X ", m.data[i]);
+  n += snprintf(buf + n, sizeof buf - n, ", flags = %d, timestamp = %.3f\n", tx ? 1 : 0, (micros() - g_t0us) / 1e6f);
+  Serial.write((const uint8_t*)buf, n);
+}
+
+static bool sendFrame(uint16_t id, uint8_t len, const uint8_t *d) {
+  twai_message_t m = {}; m.identifier = id; m.data_length_code = len; memcpy(m.data, d, len);
+  if (twai_transmit(&m, pdMS_TO_TICKS(5)) != ESP_OK) return false;
+  g_txCount++; if (g_echo) printFrame(m, true); return true;
+}
+
+static bool foreignMasterPresent() { return g_lastForeign760 && (millis() - g_lastForeign760) < FOREIGN_MASTER_TIMEOUT_MS; }
+
+static void sendMasterBurst() {
+  for (int k = 0; k < ME6_BURST_N; k++) {
+    can_frame_t f = me6_burst[k];
+    if (f.id != 0x700 && f.id != 0x760 && f.id != 0x703) continue;
+    if (f.id == 0x760) { f.data[0] = 0; f.data[1] = 0xAF; f.data[2] = g_speed; f.data[7] = g_mask; }
+    if (f.id == 0x703) {
+      f.data[0] = 0x80;
+      if (g_turnYaw != 0) {
+        int16_t y = degToRaw(g_yawInvert ? -g_turnYaw : g_turnYaw);
+        f.data[1] = y >> 8; f.data[2] = y; f.data[3] = 0; f.data[4] = 0; f.data[5] = 0; f.data[6] = 0;
+      } else if (g_gyroReplay) { memcpy(&f.data[1], gyro_seq[g_gyroIdx], 6); g_gyroIdx = (g_gyroIdx + 1) % GYRO_SEQ_N; }
+    }
+    sendFrame(f.id, f.len, f.data);
+  }
+}
+
+static void handleRx() {
+  twai_message_t m;
+  while (twai_receive(&m, 0) == ESP_OK) {
+    g_rxCount++; if (g_echo) printFrame(m, false);
+    if (m.identifier == 0x760) { g_lastForeign760 = millis(); g_foreignCount++; if (m.data_length_code >= 8) { g_mask = m.data[7]; g_maskLearned = true; } }
+    else if (m.identifier == 0x123 && m.data_length_code >= 8) {
+      memcpy(g_jb123, m.data, 8); g_last123 = millis();
+      // JB byte6 low 6 bits = units currently available; master is bit0 (us)
+      uint8_t avail = (m.data[6] & 0x3F) | 0x01;
+      if (!foreignMasterPresent() && avail != 0x01) { g_mask = avail; g_maskLearned = true; }
+    }
+    else if (m.identifier == 0x630 && m.data_length_code >= 8) { memcpy(g_cam630, m.data, 8); g_last630 = millis(); }
+  }
+}
+
+// ---- web UI ----
+static const char PAGE[] PROGMEM = R"HTML(<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobileye Kit</title><style>
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#111;color:#eee}h2{margin:12px 0 6px;font-size:18px}
+.card{background:#1e1e1e;border-radius:10px;padding:12px;margin-bottom:12px}button{font-size:16px;padding:12px 14px;margin:4px;border:0;border-radius:8px;background:#333;color:#eee}
+button.on{background:#0a7}button.red{background:#a33}button.yel{background:#a80;color:#000}button.grn{background:#2a6}input[type=range]{width:100%}
+.st{font-family:monospace;font-size:13px;white-space:pre-wrap}.ok{color:#5f5}.bad{color:#f66}
+</style></head><body>
+<h2>狀態</h2><div class="card st" id="st">...</div>
+<h2>車速 <span id="spv"></span> km/h</h2><div class="card"><input type="range" id="sp" min="0" max="60" value="8" oninput="spv.textContent=this.value" onchange="api('set?speed='+this.value)">
+<button onclick="setsp(0)">0</button><button onclick="setsp(8)">8</button><button onclick="setsp(15)">15</button><button onclick="setsp(25)">25</button></div>
+<h2>轉向 (0x703 yaw rate)</h2><div class="card"><button id="tl" onclick="api('set?turn=left')">左轉</button><button id="tn" onclick="api('set?turn=none')">直行</button><button id="tr" onclick="api('set?turn=right')">右轉</button>
+<br>yaw <input id="yaw" type="number" value="12" style="width:60px"> °/s <button onclick="api('set?yaw='+yaw.value)">套用</button> <button id="inv" onclick="api('set?invert=toggle')">正負號反轉</button></div>
+<h2>顯示器測試 (0x1FF)</h2><div class="card">
+<button class="yel" onclick="api('disp?w=master_y')">Master 黃</button><button class="red" onclick="api('disp?w=master_r')">Master 紅</button><br>
+<button class="yel" onclick="api('disp?w=left_y')">左 黃</button><button class="red" onclick="api('disp?w=left_r')">左 紅</button><br>
+<button class="yel" onclick="api('disp?w=right_y')">右 黃</button><button class="red" onclick="api('disp?w=right_r')">右 紅</button><br>
+<button class="grn" onclick="api('disp?w=diag_g')">診斷 綠</button><button onclick="api('disp?w=off')">停止</button></div>
+<h2>0x630 側鏡頭訊息模擬</h2><div class="card"><small>只在該 slot 沒有真實鏡頭時使用，否則會與鏡頭互撞</small><br>
+<button onclick="api('cam?w=normal')">正常</button><button class="yel" onclick="api('cam?w=dz')">行人 DZ</button><button class="red" onclick="api('cam?w=fcw')">行人 PCW</button><button onclick="api('cam?w=off')">停止</button></div>
+<h2>Master 模式</h2><div class="card"><button id="fa" onclick="api('set?force=auto')">自動 (ME8 在就讓)</button><button id="fo" onclick="api('set?force=on')">強制當 master</button><button id="ff" onclick="api('set?force=off')">只側錄</button></div>
+<script>
+function setsp(v){sp.value=v;spv.textContent=v;api('set?speed='+v)}
+function api(q){fetch('/api/'+q).then(r=>r.json()).then(show)}
+function show(j){
+ let s='';s+=(j.master?'<span class=ok>本機正在當 master</span>':(j.foreign?'<span class=bad>偵測到真實 master (ME8/ME6)，本機只側錄</span>':'<span class=bad>未當 master</span>'))+'\n';
+ s+='JB 0x123: '+j.jb123+(j.jbOk?'  <span class=ok>正常</span>':'  <span class=bad>錯誤/無資料</span>')+'\n';
+ s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (已學習)':' (預設)')+'\n';
+ s+='0x630 (MOIS/corner): '+j.cam630+'\n';
+ s+='車速 '+j.speed+' km/h  yaw '+j.yaw+' °/s  轉向 '+j.turn+'\nrx '+j.rx+'  tx '+j.tx+'  bus '+j.bus;
+ st.innerHTML=s; spv.textContent=j.speed; sp.value=j.speed;
+ tl.className=j.turn=='left'?'on':'';tr.className=j.turn=='right'?'on':'';tn.className=j.turn=='none'?'on':'';
+ fa.className=j.force==0?'on':'';fo.className=j.force==1?'on':'';ff.className=j.force==-1?'on':'';inv.className=j.invert?'on':'';
+}
+setInterval(()=>api('status'),1000);api('status');
+</script></body></html>)HTML";
+
+static String hex8(const uint8_t *d) { char b[32]; snprintf(b, sizeof b, "%02X %02X %02X %02X %02X %02X %02X %02X", d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]); return String(b); }
+
+static void sendStatusJson() {
+  twai_status_info_t s; twai_get_status_info(&s);
+  bool jbFresh = g_last123 && millis() - g_last123 < 1500;
+  bool jbOk = jbFresh && !(g_jb123[7] & 0x80);
+  String turn = g_turnYaw > 0 ? "left" : g_turnYaw < 0 ? "right" : "none";
+  String j = "{";
+  j += "\"master\":" + String(g_master ? 1 : 0) + ",\"foreign\":" + String(foreignMasterPresent() ? 1 : 0);
+  j += ",\"jb123\":\"" + (jbFresh ? hex8(g_jb123) : String("--")) + "\",\"jbOk\":" + String(jbOk ? 1 : 0);
+  j += ",\"mask\":" + String(g_mask) + ",\"maskLearned\":" + String(g_maskLearned ? 1 : 0);
+  j += ",\"cam630\":\"" + ((g_last630 && millis() - g_last630 < 1500) ? hex8(g_cam630) : String("--")) + "\"";
+  j += ",\"speed\":" + String(g_speed) + ",\"yaw\":" + String(fabsf(g_turnYaw), 1) + ",\"turn\":\"" + turn + "\"";
+  j += ",\"force\":" + String(g_force) + ",\"invert\":" + String(g_yawInvert ? 1 : 0);
+  j += ",\"rx\":" + String(g_rxCount) + ",\"tx\":" + String(g_txCount) + ",\"bus\":\"" + String(s.state == TWAI_STATE_RUNNING ? "ok" : "err") + "\"}";
+  g_http.send(200, "application/json", j);
+}
+
+static float g_yawMag = 12.0f;
+static void apiSet() {
+  if (g_http.hasArg("speed")) { g_speed = constrain(g_http.arg("speed").toInt(), 0, 255); g_prefs.putUChar("speed", g_speed); }
+  if (g_http.hasArg("yaw")) g_yawMag = fabsf(g_http.arg("yaw").toFloat());
+  if (g_http.hasArg("turn")) { String t = g_http.arg("turn"); g_turnYaw = t == "left" ? g_yawMag : t == "right" ? -g_yawMag : 0; }
+  if (g_http.hasArg("invert")) { g_yawInvert = !g_yawInvert; g_prefs.putBool("inv", g_yawInvert); }
+  if (g_http.hasArg("force")) { String f = g_http.arg("force"); g_force = f == "on" ? 1 : f == "off" ? -1 : 0; }
+  sendStatusJson();
+}
+static void apiDisp() {
+  String w = g_http.arg("w"); g_disp[0] = g_disp[1] = 0;
+  if (w == "master_y") g_disp[0] = 0x02; else if (w == "master_r") g_disp[0] = 0x20; else if (w == "diag_g") g_disp[0] = 0x04;
+  else if (w == "left_y") g_disp[1] = 0x08; else if (w == "left_r") g_disp[1] = 0x80;
+  else if (w == "right_y") g_disp[1] = 0x04; else if (w == "right_r") g_disp[1] = 0x40;
+  sendStatusJson();
+}
+static void apiCam() {
+  String w = g_http.arg("w"); g_cam630Test = w == "normal" ? 1 : w == "dz" ? 2 : w == "fcw" ? 3 : 0;
+  sendStatusJson();
+}
+
+static void status() {
+  Serial.printf("# master=%d foreign760=%d(%lu) force=%d speed=%u yaw=%.1f mask=0x%02X%s jb123=%s rx=%lu tx=%lu ap=%s clients=%d\n",
+    g_master, foreignMasterPresent(), g_foreignCount, g_force, g_speed, g_turnYaw, g_mask, g_maskLearned ? "(learned)" : "",
+    hex8(g_jb123).c_str(), g_rxCount, g_txCount, WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum());
+}
+
+static void handleLine(String l) {
+  l.trim(); if (!l.length()) return;
+  char c = toupper(l[0]); String a = l.substring(1); a.trim();
+  switch (c) {
+    case '?': status(); break;
+    case 'S': g_speed = constrain(a.toInt(), 0, 255); g_prefs.putUChar("speed", g_speed); status(); break;
+    case 'Y': g_turnYaw = a.toFloat(); status(); break;
+    case 'F': g_force = a.equalsIgnoreCase("on") ? 1 : a.equalsIgnoreCase("off") ? -1 : 0; status(); break;
+    case 'E': g_echo = a.toInt() != 0; break;
+    case 'M': g_mask = strtoul(a.c_str(), nullptr, 16); g_maskLearned = true; status(); break;
+    default: Serial.println("# ? S Y F E M");
+  }
+}
+
+void setup() {
+  Serial.begin(115200); Serial.setTxTimeoutMs(2);
+  uint32_t t = millis(); while (!Serial && millis() - t < 2000) {}
+  g_t0us = micros();
+  g_prefs.begin("kit", false);
+  g_speed = g_prefs.getUChar("speed", DEFAULT_SPEED); g_yawInvert = g_prefs.getBool("inv", false);
+  twaiStart(true);
+  WiFi.mode(WIFI_AP); WiFi.softAP(AP_SSID, AP_PASS);
+  g_http.on("/", []() { g_http.send_P(200, "text/html", PAGE); });
+  g_http.on("/api/status", sendStatusJson);
+  g_http.on("/api/set", apiSet);
+  g_http.on("/api/disp", apiDisp);
+  g_http.on("/api/cam", apiCam);
+  g_http.begin();
+  Serial.printf("# esp32_kit boot: listening on CAN-A, AP %s / %s at %s, default speed %u km/h\n", AP_SSID, AP_PASS, WiFi.softAPIP().toString().c_str(), g_speed);
+}
+
+void loop() {
+  static String line; static uint32_t nextBurst = 0, nextAux = 0;
+  handleRx();
+  twai_status_info_t s; if (twai_get_status_info(&s) == ESP_OK) {
+    if (s.state == TWAI_STATE_BUS_OFF) twai_initiate_recovery(); else if (s.state == TWAI_STATE_STOPPED) twai_start();
+  }
+  // decide master role
+  bool wantMaster = g_force == 1 || (g_force == 0 && !foreignMasterPresent());
+  bool wantTx = wantMaster || g_disp[0] || g_disp[1] || g_cam630Test;
+  if (wantTx && g_listen) { twaiStart(false); Serial.println("# -> NORMAL (transmitting)"); }
+  if (!wantTx && !g_listen) { twaiStart(true); Serial.println("# -> listen-only"); }
+  if (g_master != wantMaster) { g_master = wantMaster; Serial.printf("# master role %s\n", g_master ? "TAKEN (no foreign 0x760)" : "RELEASED (foreign master present)"); }
+
+  uint32_t now = millis();
+  if (g_master && (int32_t)(now - nextBurst) >= 0) { nextBurst = now + ME6_PERIOD_MS; sendMasterBurst(); }
+  if (!g_listen && (int32_t)(now - nextAux) >= 0) {           // display / 0x630 tests every 100 ms (like the Shield display simulator)
+    nextAux = now + 100;
+    if (g_disp[0] || g_disp[1]) { uint8_t d[8] = {g_disp[0], g_disp[1], 0, 0, 0, 0, 0, 0}; sendFrame(0x1FF, 8, d); }
+    if (g_cam630Test) {
+      static const uint8_t c630[4][8] = {{0}, {0, 0, 0, 1, 1, 0, 0, 0}, {0, 0, 0, 1, 1, 4, 0, 0}, {6, 0, 0, 1, 1, 6, 0, 0}};
+      sendFrame(0x630, 8, c630[g_cam630Test]);
+    }
+  }
+  g_http.handleClient();
+  while (Serial.available()) { char ch = Serial.read(); if (ch == '\n' || ch == '\r') { handleLine(line); line = ""; } else if (line.length() < 64) line += ch; }
+}

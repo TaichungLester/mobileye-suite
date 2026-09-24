@@ -1,0 +1,53 @@
+# Mobileye Shield+ / Fisheye master emulator & field-test kit
+
+ESP32-S3 firmware that lets Mobileye Fisheye side units (MOIS/BSIS) run on the Junction Box
+CAN-A bus **without an ME6/ME8 master**, plus a Wi-Fi field-test kit that fakes vehicle speed,
+yaw rate and display alerts for stationary bench/road-side checks.
+
+Reverse-engineered on the bench (Sep 2026). Nothing here comes from Mobileye documentation;
+the internal CAN-A behaviour was learned from captures of a working ME6 + JB + MOIS system.
+
+## What was found
+
+| Sender | IDs | Notes |
+|---|---|---|
+| Junction Box | 0x110, 0x122, 0x123, 0x124, 0x7AC | 0x123 = per-unit status, gyro check, connected-unit mask |
+| Master (ME6/ME8) | 0x700, 0x760, 0x703 (+0x400-0x412, 0x727, 0x737/8, 0x766-0x76F) | only 0x700 + 0x760 + 0x703 are required |
+| MOIS side unit | 0x630, 0x631, 0x663, 0x440-0x445 | 27 ms period |
+
+Minimal master emulation proven on the bench: send `0x700`, `0x760` (speed in byte2, unit mask in byte7)
+and `0x703` (gyro, must carry realistic varying values) every 74 ms. The JB then reports the
+same healthy status as with a real master and the side unit works normally. The side unit must sit on
+a JB **Slave** port (it never transmits on the Master port).
+
+## Folders
+
+- `esp32_kit/` – **field-test kit** (recommended). Auto-yields while a real master is present, takes over
+  1 s after the master is unplugged, learns the unit mask from the JB, default speed 8 km/h.
+  Wi-Fi AP `MobileyeKit` / `mobileye`, UI at http://192.168.4.1: speed, left/right turn (yaw),
+  display tests (0x1FF), 0x630 tests.
+- `esp32_canbridge/` – single-CAN sniffer + emulator with serial commands (bench tool).
+- `esp32_canbridge2/` – dual-CAN version for Waveshare ESP32-S3-CAN-2CH: CAN1 = JB CAN-A,
+  CAN2 (XL2515) reads the vehicle CAN (RAC-700 message 0x0CFF0C22) for real speed.
+- `build_me6_frames.py` – parses a CAN log of a real master and regenerates `me6_frames.h`
+  (burst table + recorded gyro sequence). `me6_replay.py` – python-can replay for PC + USB-CAN.
+- `pc/can_logger.py` – PC-side logger / live table for the serial sniffer output.
+
+## Hardware
+
+Waveshare ESP32-S3-RS485-CAN or ESP32-S3-CAN-2CH. CAN1 = native TWAI, TX GPIO15 / RX GPIO16, 500 kbps,
+wired to the JB CAN-A port. Leave the board's 120 R termination jumper off (the JB bus is already terminated).
+
+## Build / flash
+
+```bash
+arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default esp32_kit
+arduino-cli upload  --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default -p COMx esp32_kit
+```
+
+Use **USBMode=default (USB-OTG)**. The USB-Serial-JTAG (`hwcdc`) mode stopped answering the host on
+this board. If the port is ever wedged: hold BOOT, tap RESET, flash with
+`esptool --before no_reset write_flash 0x10000 <app.bin>`, then tap RESET.
+`esp32_canbridge2` needs the `autowp-mcp2515` library.
+
+Captured logs and the Mobileye/vehicle documents are intentionally not part of this repository.
