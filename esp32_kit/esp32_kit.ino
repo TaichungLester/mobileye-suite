@@ -120,7 +120,7 @@ static void handleRx() {
     g_rxCount++; if (g_echo) printFrame(m, false);
     if (m.identifier == 0x760) { g_lastForeign760 = millis(); g_foreignCount++; if (m.data_length_code >= 8) g_foreignMask = m.data[7]; }
     else if (m.identifier == 0x123 && m.data_length_code >= 8) {
-      if (g_last123 && millis() - g_last123 > 1500) { g_jbHoldUntil = millis() + 8000; Serial.println("# JB came back (rebooted?) - holding 0x760 until the known side units are heard again"); }
+      if (g_last123 && millis() - g_last123 > 1500) { Serial.println("# JB 0x123 resumed after a gap (JB rebooted?)"); }
       memcpy(g_jb123, m.data, 8); g_last123 = millis();
     }
     else if (m.identifier == 0x122 && m.data_length_code >= 8) { memcpy(g_jb122, m.data, 8); g_last122 = millis(); }
@@ -267,10 +267,9 @@ void loop() {
   }
   // decide master role
   bool wantMaster = g_force == 1 || (g_force == 0 && !foreignMasterPresent() && millis() > BOOT_LISTEN_MS);
-  if (g_jbHoldUntil && (int32_t)(g_jbHoldUntil - millis()) > 0) {
-    if ((liveMask() & g_stickyMask) == g_stickyMask) { g_jbHoldUntil = 0; Serial.println("# all known side units back, resuming 0x760"); }
-    else wantMaster = false;                              // JB is up but a unit is still rebooting: don't let the JB latch a short mask
-  } else g_jbHoldUntil = 0;
+  // NOTE: pausing 0x760 while the JB reboots was tried and made it worse - the JB must boot INTO a running
+  // master stream (with the full, sticky mask). So never hold off; the sticky mask alone covers unit reboots.
+  g_jbHoldUntil = 0;
   static uint32_t dispOffUntil = 0; static uint8_t lastDisp = 0;
   if ((g_disp[0] | g_disp[1]) == 0 && lastDisp) dispOffUntil = now0() + 1500;   // keep sending zeros for 1.5 s after a test ends
   lastDisp = g_disp[0] | g_disp[1];
