@@ -138,11 +138,10 @@ button.on{background:#0a7}button.red{background:#a33}button.yel{background:#a80;
 <button onclick="setsp(0)">0</button><button onclick="setsp(8)">8</button><button onclick="setsp(15)">15</button><button onclick="setsp(25)">25</button></div>
 <h2>轉向 (0x703 yaw rate)</h2><div class="card"><button id="tl" onclick="api('set?turn=left')">左轉</button><button id="tn" onclick="api('set?turn=none')">直行</button><button id="tr" onclick="api('set?turn=right')">右轉</button>
 <br>yaw <input id="yaw" type="number" value="12" style="width:60px"> °/s <button onclick="api('set?yaw='+yaw.value)">套用</button> <button id="inv" onclick="api('set?invert=toggle')">正負號反轉</button></div>
-<h2>顯示器測試 (0x1FF)</h2><div class="card">
-<button class="yel" onclick="api('disp?w=master_y')">Master 黃</button><button class="red" onclick="api('disp?w=master_r')">Master 紅</button><br>
-<button class="yel" onclick="api('disp?w=left_y')">左 黃</button><button class="red" onclick="api('disp?w=left_r')">左 紅</button><br>
-<button class="yel" onclick="api('disp?w=right_y')">右 黃</button><button class="red" onclick="api('disp?w=right_r')">右 紅</button><br>
-<button class="grn" onclick="api('disp?w=diag_g')">診斷 綠</button><button onclick="api('disp?w=off')">停止</button><br>
+<h2>顯示器測試 (0x1FF)</h2><div class="card"><small>實測對照 (2026-09-24)：byte0 = 顯示器 A (與 MOIS DZ 同一顆)，byte1 = 顯示器 B，位元相同</small><br>
+顯示器 A：<button class="yel" onclick="api('disp?b0=02&b1=00')">黃車</button><button class="yel" onclick="api('disp?b0=04&b1=00')">黃人</button><button class="red" onclick="api('disp?b0=08&b1=00')">紅車</button><button onclick="api('disp?b0=20&b1=00')">眼睛</button><button class="red" onclick="api('disp?b0=40&b1=00')">紅人</button><button onclick="api('disp?b0=80&b1=00')">ER</button><br>
+顯示器 B：<button class="yel" onclick="api('disp?b0=00&b1=02')">黃車</button><button class="yel" onclick="api('disp?b0=00&b1=04')">黃人</button><button class="red" onclick="api('disp?b0=00&b1=08')">紅車</button><button onclick="api('disp?b0=00&b1=20')">眼睛</button><button class="red" onclick="api('disp?b0=00&b1=40')">紅人</button><button onclick="api('disp?b0=00&b1=80')">ER</button><br>
+<button onclick="api('disp?w=off')">全部停止</button><br>
 <b>位元掃描</b> <span id="sw"></span><br><button id="swb" onclick="api('disp?sweep=1')">開始掃描 (每 5 秒一個位元)</button><button onclick="api('disp?sweep=0')">停止掃描</button><br>
 原始 0x1FF: byte0 <input id="b0" value="00" style="width:40px"> byte1 <input id="b1" value="00" style="width:40px"> <button onclick="api('disp?b0='+b0.value+'&b1='+b1.value)">送出</button></div>
 <h2>0x630 側鏡頭訊息模擬</h2><div class="card"><small>只在該 slot 沒有真實鏡頭時使用，否則會與鏡頭互撞</small><br>
@@ -158,6 +157,9 @@ function show(j){
  s+='0x630 (MOIS/corner): '+j.cam630+'\n';
  s+='車速 '+j.speed+' km/h  yaw '+j.yaw+' °/s  轉向 '+j.turn+'\nrx '+j.rx+'  tx '+j.tx+'  bus '+j.bus;
  s+='\n0x1FF 送出中: byte0=0x'+j.d0.toString(16).toUpperCase().padStart(2,'0')+' byte1=0x'+j.d1.toString(16).toUpperCase().padStart(2,'0')+'   JB 0x122: '+j.jb122;
+ const NM=['','黃車','黃人','紅車','','眼睛','紅人','ER'];let a=[],b=[];for(let i=0;i<8;i++){if(j.d0&(1<<i))a.push(NM[i]||('bit'+i));if(j.d1&(1<<i))b.push(NM[i]||('bit'+i));}
+ s+='\n顯示器 A: '+(a.length?'<span class=ok>'+a.join('+')+'</span>':'-')+'   顯示器 B: '+(b.length?'<span class=ok>'+b.join('+')+'</span>':'-');
+ if(j.jb122!='--'){let b4=parseInt(j.jb122.split(' ')[4],16);let o=[];if(b4&8)o.push('A DZ');if(b4&0x80)o.push('A alert');if(b4&4)o.push('B DZ');if(b4&0x40)o.push('B alert');s+='\nJB J16 輸出: '+(o.length?o.join(', '):'無');}
  sw.innerHTML=j.sweep>=0?('<span class=ok>目前 byte'+(j.sweep>>3)+' bit'+(j.sweep&7)+' (0x'+(1<<(j.sweep&7)).toString(16).toUpperCase().padStart(2,'0')+')</span>'):'關閉';
  swb.className=j.sweep>=0?'on':'';
  st.innerHTML=s; spv.textContent=j.speed; sp.value=j.speed;
@@ -201,9 +203,9 @@ static void apiDisp() {
   if (g_http.hasArg("b0")) { g_sweep = -1; g_disp[0] = strtoul(g_http.arg("b0").c_str(), nullptr, 16); g_disp[1] = strtoul(g_http.arg("b1").c_str(), nullptr, 16); sendStatusJson(); return; }
   g_sweep = -1;
   String w = g_http.arg("w"); g_disp[0] = g_disp[1] = 0;
-  if (w == "master_y") g_disp[0] = 0x02; else if (w == "master_r") g_disp[0] = 0x20; else if (w == "diag_g") g_disp[0] = 0x04;
-  else if (w == "left_y") g_disp[1] = 0x08; else if (w == "left_r") g_disp[1] = 0x80;
-  else if (w == "right_y") g_disp[1] = 0x04; else if (w == "right_r") g_disp[1] = 0x40;
+  // 0x1FF bit map measured on the bench (2026-09-24), byte0 = display A, byte1 = display B:
+  //   0x02 yellow vehicle, 0x04 yellow pedestrian (DZ), 0x08 red vehicle, 0x20 eye (low visibility), 0x40 red pedestrian (PCW), 0x80 ER blinking
+  (void)w;   // "off" or unknown -> all zero
   sendStatusJson();
 }
 static void apiCam() {

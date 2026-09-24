@@ -33,6 +33,22 @@ a JB **Slave** port (it never transmits on the Master port).
   (burst table + recorded gyro sequence). `me6_replay.py` – python-can replay for PC + USB-CAN.
 - `pc/can_logger.py` – PC-side logger / live table for the serial sniffer output.
 
+## Side display command 0x1FF (measured on the bench)
+
+byte0 = display A (the one that also shows the MOIS/corner DZ), byte1 = display B, same bit layout:
+
+| bit | value | icon |
+|---|---|---|
+| 1 | 0x02 | yellow vehicle |
+| 2 | 0x04 | yellow pedestrian (danger zone) |
+| 3 | 0x08 | red vehicle |
+| 5 | 0x20 | eye (low visibility) |
+| 6 | 0x40 | red pedestrian (PCW) |
+| 7 | 0x80 | ER, blinking |
+
+The JB latches the connected-unit mask from the first 0x760 it sees after power-up; the kit therefore
+listens 2.5 s before its first frame and power-cycling the JB is needed if the camera layout changes.
+
 ## Hardware
 
 Waveshare ESP32-S3-RS485-CAN or ESP32-S3-CAN-2CH. CAN1 = native TWAI, TX GPIO15 / RX GPIO16, 500 kbps,
