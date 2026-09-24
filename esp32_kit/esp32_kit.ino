@@ -46,9 +46,13 @@ static uint8_t  g_foreignMask = 0x01;
 static uint8_t  g_declaredMask = 0;             // first mask we ever declared to the JB (JB latches it until power-cycled)
 static uint32_t g_lastForeign760 = 0, g_foreignCount = 0;
 static uint32_t g_last123 = 0; static uint8_t g_jb123[8] = {0};
+static uint32_t g_last122 = 0; static uint8_t g_jb122[8] = {0};
 static uint32_t g_last630 = 0; static uint8_t g_cam630[8] = {0};
 static uint8_t  g_disp[2] = {0, 0};              // 0x1FF byte0/byte1 while display test active
 static int      g_cam630Test = 0;                // 0 off, 1 normal, 2 DZ, 3 FCW
+static int      g_sweep = -1;                    // -1 off, 0..15 = bit currently lit in 0x1FF (byte0 bits 0-7, then byte1 bits 0-7)
+static uint32_t g_sweepNext = 0;
+#define SWEEP_STEP_MS 5000
 static bool     g_echo = false;
 static uint32_t g_rxCount = 0, g_txCount = 0, g_t0us = 0;
 static bool     g_master = false;                // currently acting as master
@@ -112,6 +116,7 @@ static void handleRx() {
     g_rxCount++; if (g_echo) printFrame(m, false);
     if (m.identifier == 0x760) { g_lastForeign760 = millis(); g_foreignCount++; if (m.data_length_code >= 8) g_foreignMask = m.data[7]; }
     else if (m.identifier == 0x123 && m.data_length_code >= 8) { memcpy(g_jb123, m.data, 8); g_last123 = millis(); }
+    else if (m.identifier == 0x122 && m.data_length_code >= 8) { memcpy(g_jb122, m.data, 8); g_last122 = millis(); }
     else if (m.identifier >= 0x610 && m.identifier <= 0x650 && (m.identifier & 0x00F) == 0) {
       int slot = (m.identifier - 0x600) >> 4;                    // 0x610 -> 1 ... 0x650 -> 5
       if (slot >= 1 && slot <= 5) g_slotSeen[slot] = millis();
@@ -137,7 +142,9 @@ button.on{background:#0a7}button.red{background:#a33}button.yel{background:#a80;
 <button class="yel" onclick="api('disp?w=master_y')">Master 黃</button><button class="red" onclick="api('disp?w=master_r')">Master 紅</button><br>
 <button class="yel" onclick="api('disp?w=left_y')">左 黃</button><button class="red" onclick="api('disp?w=left_r')">左 紅</button><br>
 <button class="yel" onclick="api('disp?w=right_y')">右 黃</button><button class="red" onclick="api('disp?w=right_r')">右 紅</button><br>
-<button class="grn" onclick="api('disp?w=diag_g')">診斷 綠</button><button onclick="api('disp?w=off')">停止</button></div>
+<button class="grn" onclick="api('disp?w=diag_g')">診斷 綠</button><button onclick="api('disp?w=off')">停止</button><br>
+<b>位元掃描</b> <span id="sw"></span><br><button id="swb" onclick="api('disp?sweep=1')">開始掃描 (每 5 秒一個位元)</button><button onclick="api('disp?sweep=0')">停止掃描</button><br>
+原始 0x1FF: byte0 <input id="b0" value="00" style="width:40px"> byte1 <input id="b1" value="00" style="width:40px"> <button onclick="api('disp?b0='+b0.value+'&b1='+b1.value)">送出</button></div>
 <h2>0x630 側鏡頭訊息模擬</h2><div class="card"><small>只在該 slot 沒有真實鏡頭時使用，否則會與鏡頭互撞</small><br>
 <button onclick="api('cam?w=normal')">正常</button><button class="yel" onclick="api('cam?w=dz')">行人 DZ</button><button class="red" onclick="api('cam?w=fcw')">行人 PCW</button><button onclick="api('cam?w=off')">停止</button></div>
 <h2>Master 模式</h2><div class="card"><button id="fa" onclick="api('set?force=auto')">自動 (ME8 在就讓)</button><button id="fo" onclick="api('set?force=on')">強制當 master</button><button id="ff" onclick="api('set?force=off')">只側錄</button></div>
@@ -150,6 +157,9 @@ function show(j){
  s+='連線遮罩 0x760[7]: 0x'+j.mask.toString(16).toUpperCase()+(j.maskLearned?' (依匯流排上的鏡頭自動學習)':' (只有 master)')+(j.maskStale?'  <span class=bad>遮罩已改變，JB 需重新上電</span>':'')+'\n';
  s+='0x630 (MOIS/corner): '+j.cam630+'\n';
  s+='車速 '+j.speed+' km/h  yaw '+j.yaw+' °/s  轉向 '+j.turn+'\nrx '+j.rx+'  tx '+j.tx+'  bus '+j.bus;
+ s+='\n0x1FF 送出中: byte0=0x'+j.d0.toString(16).toUpperCase().padStart(2,'0')+' byte1=0x'+j.d1.toString(16).toUpperCase().padStart(2,'0')+'   JB 0x122: '+j.jb122;
+ sw.innerHTML=j.sweep>=0?('<span class=ok>目前 byte'+(j.sweep>>3)+' bit'+(j.sweep&7)+' (0x'+(1<<(j.sweep&7)).toString(16).toUpperCase().padStart(2,'0')+')</span>'):'關閉';
+ swb.className=j.sweep>=0?'on':'';
  st.innerHTML=s; spv.textContent=j.speed; sp.value=j.speed;
  tl.className=j.turn=='left'?'on':'';tr.className=j.turn=='right'?'on':'';tn.className=j.turn=='none'?'on':'';
  fa.className=j.force==0?'on':'';fo.className=j.force==1?'on':'';ff.className=j.force==-1?'on':'';inv.className=j.invert?'on':'';
@@ -171,6 +181,7 @@ static void sendStatusJson() {
   j += ",\"cam630\":\"" + ((g_last630 && millis() - g_last630 < 1500) ? hex8(g_cam630) : String("--")) + "\"";
   j += ",\"speed\":" + String(g_speed) + ",\"yaw\":" + String(fabsf(g_turnYaw), 1) + ",\"turn\":\"" + turn + "\"";
   j += ",\"force\":" + String(g_force) + ",\"invert\":" + String(g_yawInvert ? 1 : 0);
+  j += ",\"d0\":" + String(g_disp[0]) + ",\"d1\":" + String(g_disp[1]) + ",\"sweep\":" + String(g_sweep) + ",\"jb122\":\"" + ((g_last122 && millis() - g_last122 < 1500) ? hex8(g_jb122) : String("--")) + "\"";
   j += ",\"rx\":" + String(g_rxCount) + ",\"tx\":" + String(g_txCount) + ",\"bus\":\"" + String(s.state == TWAI_STATE_RUNNING ? "ok" : "err") + "\"}";
   g_http.send(200, "application/json", j);
 }
@@ -184,7 +195,11 @@ static void apiSet() {
   if (g_http.hasArg("force")) { String f = g_http.arg("force"); g_force = f == "on" ? 1 : f == "off" ? -1 : 0; }
   sendStatusJson();
 }
+static void setSweepBit() { g_disp[0] = g_sweep < 8 ? (1 << g_sweep) : 0; g_disp[1] = g_sweep >= 8 ? (1 << (g_sweep - 8)) : 0; }
 static void apiDisp() {
+  if (g_http.hasArg("sweep")) { g_sweep = g_http.arg("sweep").toInt() ? 0 : -1; g_sweepNext = millis() + SWEEP_STEP_MS; if (g_sweep >= 0) setSweepBit(); else g_disp[0] = g_disp[1] = 0; sendStatusJson(); return; }
+  if (g_http.hasArg("b0")) { g_sweep = -1; g_disp[0] = strtoul(g_http.arg("b0").c_str(), nullptr, 16); g_disp[1] = strtoul(g_http.arg("b1").c_str(), nullptr, 16); sendStatusJson(); return; }
+  g_sweep = -1;
   String w = g_http.arg("w"); g_disp[0] = g_disp[1] = 0;
   if (w == "master_y") g_disp[0] = 0x02; else if (w == "master_r") g_disp[0] = 0x20; else if (w == "diag_g") g_disp[0] = 0x04;
   else if (w == "left_y") g_disp[1] = 0x08; else if (w == "left_r") g_disp[1] = 0x80;
@@ -211,8 +226,10 @@ static void handleLine(String l) {
     case 'Y': g_turnYaw = a.toFloat(); status(); break;
     case 'F': g_force = a.equalsIgnoreCase("on") ? 1 : a.equalsIgnoreCase("off") ? -1 : 0; status(); break;
     case 'E': g_echo = a.toInt() != 0; break;
+    case 'X': { int sp = a.indexOf(' '); g_sweep = -1; g_disp[0] = strtoul(a.c_str(), nullptr, 16); g_disp[1] = sp > 0 ? strtoul(a.substring(sp + 1).c_str(), nullptr, 16) : 0; Serial.printf("# 0x1FF %02X %02X\n", g_disp[0], g_disp[1]); break; }
+    case 'W': g_sweep = a.toInt() ? 0 : -1; g_sweepNext = millis() + SWEEP_STEP_MS; if (g_sweep >= 0) setSweepBit(); else g_disp[0] = g_disp[1] = 0; Serial.printf("# sweep %s\n", g_sweep >= 0 ? "on" : "off"); break;
     case 'M': { uint8_t m = strtoul(a.c_str(), nullptr, 16); for (int i = 1; i <= 5; i++) g_slotSeen[i] = (m >> i) & 1 ? millis() + 86400000UL : 0; status(); break; }
-    default: Serial.println("# ? S Y F E M");
+    default: Serial.println("# ? S Y F E M X W");
   }
 }
 
@@ -247,6 +264,7 @@ void loop() {
   if (g_master != wantMaster) { g_master = wantMaster; Serial.printf("# master role %s\n", g_master ? "TAKEN (no foreign 0x760)" : "RELEASED (foreign master present)"); }
 
   uint32_t now = millis();
+  if (g_sweep >= 0 && (int32_t)(now - g_sweepNext) >= 0) { g_sweep = (g_sweep + 1) % 16; g_sweepNext = now + SWEEP_STEP_MS; setSweepBit(); Serial.printf("# sweep bit %d -> 0x1FF %02X %02X\n", g_sweep, g_disp[0], g_disp[1]); }
   if (g_master && (int32_t)(now - nextBurst) >= 0) { nextBurst = now + ME6_PERIOD_MS; sendMasterBurst(); }
   if (!g_listen && (int32_t)(now - nextAux) >= 0) {           // display / 0x630 tests every 100 ms (like the Shield display simulator)
     nextAux = now + 100;
