@@ -26,6 +26,10 @@ a JB **Slave** port (it never transmits on the Master port).
   1 s after the master is unplugged, learns the unit mask from the JB, default speed 8 km/h.
   Wi-Fi AP `MobileyeKit` / `mobileye`, UI at http://192.168.4.1: speed, left/right turn (yaw),
   display tests (0x1FF), 0x630 tests.
+- `esp32_vehicle/` – **production firmware for the vehicle** (ESP32-S3-CAN-2CH). No Wi-Fi. CAN1 = master to the JB,
+  CAN2 = vehicle speed + blinkers (listen-only). Stale vehicle speed -> 0 km/h. USB serial test interface
+  (`?` JSON status, `T` test speed, `B` test blinker, `D` display test; every test expires after 120 s), usable from an
+  Android phone with a USB-C OTG cable and a serial-terminal app.
 - `esp32_canbridge/` – single-CAN sniffer + emulator with serial commands (bench tool).
 - `esp32_canbridge2/` – dual-CAN version for Waveshare ESP32-S3-CAN-2CH: CAN1 = JB CAN-A,
   CAN2 (XL2515) reads the vehicle CAN (RAC-700 message 0x0CFF0C22) for real speed.
