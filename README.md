@@ -59,7 +59,13 @@ byte0 = display A on JB Port A (left, the one that also shows the MOIS/corner DZ
 ## Hardware
 
 Waveshare ESP32-S3-RS485-CAN or ESP32-S3-CAN-2CH. CAN1 = native TWAI, TX GPIO15 / RX GPIO16, 500 kbps,
-wired to the JB CAN-A port. Leave the board's 120 R termination jumper off (the JB bus is already terminated).
+wired to the JB CAN-A port. **Put the CAN1 120 R jumper ON**: the JB has no internal termination, and without
+it the CAN-A bus does not work at all (kit and JB both see nothing).
+
+ESP32-S3-CAN-2CH: CAN2 (XL2515) goes to the vehicle CAN, listen-only. On the vehicle the other ECUs provide ACKs and
+termination. On the bench with only a USB-CAN tool on CAN2, enable the CAN2 120 R jumper (or the tool's own) and turn on
+"bench ACK" (web UI or serial `A 1`), otherwise the tool gets no ACK and retransmits the same frame forever.
+`pc/gcan_vehicle_sim.py` sends RAC-700 / J1939 CCVS / WSI speed from a GCAN USBCAN-II (RAC-700 bus = 250 kbps).
 
 ## Build / flash
 
