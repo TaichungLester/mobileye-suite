@@ -12,12 +12,20 @@
  *  - Wi-Fi AP "MobileyeKit" (password mobileye) -> http://192.168.4.1 : speed slider, left/right turn
  *    (yaw rate in 0x703), display tests (0x1FF, same frames as the Shield display simulator), 0x630 tests.
  *
- * Serial (USB) commands still work: ? status, S <kmh>, Y <deg/s>, F auto|on|off (force master), E 1|0 echo, D 1|0 auto.
+ *  - ESP32-S3-CAN-2CH only: CAN2 (XL2515, listen-only) reads the vehicle CAN. Recognised speed messages:
+ *    RAC-700 0x0CFF0C22 (D6-D7 LE x0.01 km/h, D0-D5 wiper/R/L/high/low/brake) and J1939 CCVS PGN 65265
+ *    (any source address, D1-D2 LE /256 km/h), J1939 WSI PGN 65215 (D0-D1 LE /256 km/h, used only if nothing else). Bitrate 250/500 k and crystal 8/16/20 MHz are auto-detected
+ *    in the background. Fresh vehicle speed (< 500 ms) overrides the manual speed.
+ *
+ * Serial (USB) commands: ? status, V vehicle CAN, S <kmh>, Y <deg/s>, F auto|on|off, E 1|0 echo, W 1|0 echo vehicle,
+ *   C <kbps> <mhz> force vehicle CAN config / C auto, X b0 b1 raw 0x1FF, M <hex> force unit mask.
  */
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <SPI.h>
+#include <mcp2515.h>
 #include "driver/twai.h"
 #include "me6_frames.h"
 
@@ -59,6 +67,27 @@ static bool     g_echo = false;
 static uint32_t g_rxCount = 0, g_txCount = 0, g_t0us = 0;
 static bool     g_master = false;                // currently acting as master
 
+// ---- CAN2: vehicle CAN on the XL2515 (ESP32-S3-CAN-2CH), listen-only ----
+#define V_CS 17
+#define V_INT 18
+#define V_SCK 21
+#define V_MOSI 41
+#define V_MISO 42
+#define VEH_TIMEOUT_MS 500
+#define VEH_PROBE_MS 1500
+static SPIClass *g_vspi = nullptr;               // created in setup(): the MCP2515 ctor calls SPI begin
+static MCP2515  *g_mcp = nullptr;
+static bool     g_vehChip = false;               // XL2515 answered
+static bool     g_vehLocked = false;             // bitrate/crystal found (frames received)
+static int      g_vehCfg = 0;                    // index into VEH_CFG
+static const int VEH_CFG[][2] = { {250, 16}, {500, 16}, {250, 8}, {500, 8}, {250, 20}, {500, 20} };
+static uint32_t g_vehProbeNext = 0, g_vehFrames = 0, g_vehAll = 0, g_vehLastMs = 0;
+static float    g_vehSpeed = 0;
+static uint8_t  g_vehB0 = 0;                     // 0x760 byte0 bits from the vehicle (brake/L/R/wiper/high beam)
+static char     g_vehSrc[24] = "";
+static bool     g_vehEcho = false;
+static bool     g_vehAck = false;                // bench only: CAN2 in normal mode so a lone USB-CAN tool gets ACKs (never transmits data)
+
 static int16_t degToRaw(float d) { float r = d / -0.00875f; if (r > 32767) r = 32767; if (r < -32768) r = -32768; return (int16_t)r; }
 
 static bool twaiStart(bool listen) {
@@ -97,12 +126,68 @@ static void updateMask() {
   g_mask = g_stickyMask; g_maskLearned = g_mask != 0x01;
 }
 
+static bool vehInit(int kbps, int mhz) {
+  if (!g_mcp) return false;
+  CAN_SPEED sp = kbps == 500 ? CAN_500KBPS : kbps == 125 ? CAN_125KBPS : CAN_250KBPS;
+  CAN_CLOCK ck = mhz == 8 ? MCP_8MHZ : mhz == 20 ? MCP_20MHZ : MCP_16MHZ;
+  if (g_mcp->reset() != MCP2515::ERROR_OK) return false;
+  if (g_mcp->setBitrate(sp, ck) != MCP2515::ERROR_OK) return false;
+  // vehicle: listen-only (never ACK / transmit). Bench with only a USB-CAN tool on CAN2: nobody ACKs, the tool
+  // retransmits the same frame forever -> 'A 1' puts CAN2 in normal mode (ACKs only, the kit never queues a TX).
+  return (g_vehAck ? g_mcp->setNormalMode() : g_mcp->setListenOnlyMode()) == MCP2515::ERROR_OK;
+}
+static bool vehFresh() { return g_vehLastMs && (millis() - g_vehLastMs) < VEH_TIMEOUT_MS; }
+static void vehPoll() {
+  if (!g_vehChip) return;
+  uint32_t now = millis();
+  if (!g_vehLocked && (int32_t)(now - g_vehProbeNext) >= 0) {        // background auto-detect, never blocks the master burst
+    g_vehCfg = (g_vehCfg + 1) % 6; g_vehProbeNext = now + VEH_PROBE_MS;
+    vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
+  }
+  // The XL2515 does not answer the MCP2515 "READ STATUS" shortcut like the original chip, so the library's
+  // readMessage(&f) kept re-reading the same buffer (vehicle speed never timed out). Read CANINTF directly instead.
+  struct can_frame f; int n = 0;
+  while (n++ < 16) {
+    uint8_t ints = g_mcp->getInterrupts();
+    MCP2515::RXBn rxb;
+    if (ints & MCP2515::CANINTF_RX0IF) rxb = MCP2515::RXB0; else if (ints & MCP2515::CANINTF_RX1IF) rxb = MCP2515::RXB1; else break;
+    bool ok = g_mcp->readMessage(rxb, &f) == MCP2515::ERROR_OK;
+    if (g_mcp->getInterrupts() & (rxb == MCP2515::RXB0 ? MCP2515::CANINTF_RX0IF : MCP2515::CANINTF_RX1IF)) g_mcp->clearInterrupts();
+    if (!ok) continue;
+    if (!g_vehLocked) {
+      g_vehLocked = true; g_prefs.putUChar("vcfg", g_vehCfg);
+      Serial.printf("# CAN2 vehicle bus locked: %d kbps, crystal %d MHz\n", VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
+    }
+    g_vehAll++;
+    bool ext = f.can_id & CAN_EFF_FLAG; uint32_t id = f.can_id & (ext ? CAN_EFF_MASK : CAN_SFF_MASK);
+    if (g_vehEcho) {
+      char b[96]; int k = snprintf(b, sizeof b, "V id = %lX, len = %d, data = ", (unsigned long)id, f.can_dlc);
+      for (int i = 0; i < f.can_dlc; i++) k += snprintf(b + k, sizeof b - k, "%X ", f.data[i]);
+      k += snprintf(b + k, sizeof b - k, ", flags = %d, timestamp = %.3f\n", ext ? 2 : 0, (micros() - g_t0us) / 1e6f);
+      Serial.write((const uint8_t*)b, k);
+    }
+    if (ext && id == 0x0CFF0C22UL && f.can_dlc >= 8) {                  // RAC-700 message for Mobileye
+      g_vehSpeed = (f.data[6] | (f.data[7] << 8)) * 0.01f;
+      uint8_t b0 = 0;
+      if (f.data[3]) b0 |= 0x20; if (f.data[0]) b0 |= 0x08; if (f.data[1]) b0 |= 0x04; if (f.data[2]) b0 |= 0x02; if (f.data[5]) b0 |= 0x01;
+      g_vehB0 = b0; g_vehLastMs = millis(); g_vehFrames++; strcpy(g_vehSrc, "RAC 0x0CFF0C22");
+    } else if (ext && ((id >> 8) & 0xFFFF) == 0xFEF1 && f.can_dlc >= 3) { // J1939 CCVS, wheel-based vehicle speed
+      uint16_t raw = f.data[1] | (f.data[2] << 8);
+      if (raw < 0xFB00) { g_vehSpeed = raw / 256.0f; g_vehB0 = 0; g_vehLastMs = millis(); g_vehFrames++; snprintf(g_vehSrc, sizeof g_vehSrc, "J1939 CCVS SA%02X", (unsigned)(id & 0xFF)); }
+    } else if (ext && ((id >> 8) & 0xFFFF) == 0xFEBF && f.can_dlc >= 2 && !(vehFresh() && g_vehSrc[0] != 'W')) {  // J1939 WSI (only if nothing better)
+      uint16_t raw = f.data[0] | (f.data[1] << 8);
+      if (raw < 0xFB00) { g_vehSpeed = raw / 256.0f; g_vehB0 = 0; g_vehLastMs = millis(); g_vehFrames++; snprintf(g_vehSrc, sizeof g_vehSrc, "WSI SA%02X", (unsigned)(id & 0xFF)); }
+    }
+  }
+}
+static uint8_t effSpeed() { if (vehFresh()) { int v = (int)(g_vehSpeed + 0.5f); return v < 0 ? 0 : v > 255 ? 255 : v; } return g_speed; }
+
 static void sendMasterBurst() {
   updateMask();
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
     if (f.id != 0x700 && f.id != 0x760 && f.id != 0x703) continue;
-    if (f.id == 0x760) { f.data[0] = 0; f.data[1] = 0xAF; f.data[2] = g_speed; f.data[7] = g_mask; if (!g_declaredMask) g_declaredMask = g_mask; }
+    if (f.id == 0x760) { f.data[0] = vehFresh() ? g_vehB0 : 0; f.data[1] = 0xAF; f.data[2] = effSpeed(); f.data[7] = g_mask; if (!g_declaredMask) g_declaredMask = g_mask; }
     if (f.id == 0x703) {
       f.data[0] = 0x80;
       if (g_turnYaw != 0) {
@@ -153,6 +238,8 @@ button.on{background:#0a7}button.red{background:#a33}button.yel{background:#a80;
 原始 0x1FF: byte0 <input id="b0" value="00" style="width:40px"> byte1 <input id="b1" value="00" style="width:40px"> <button onclick="api('disp?b0='+b0.value+'&b1='+b1.value)">送出</button></div>
 <h2>0x630 側鏡頭訊息模擬</h2><div class="card"><small>只在該 slot 沒有真實鏡頭時使用，否則會與鏡頭互撞</small><br>
 <button onclick="api('cam?w=normal')">正常</button><button class="yel" onclick="api('cam?w=dz')">行人 DZ</button><button class="red" onclick="api('cam?w=fcw')">行人 PCW</button><button onclick="api('cam?w=off')">停止</button></div>
+<h2>車輛 CAN (CAN2)</h2><div class="card"><small>實車請維持「只聽」。只有 GCAN 等測試工具接 CAN2 時才開「台架 ACK」，否則工具收不到 ACK 會一直重送。</small><br>
+<button id="ak0" onclick="api('set?ack=0')">只聽 (實車)</button><button id="ak1" onclick="api('set?ack=1')">台架 ACK</button></div>
 <h2>Master 模式</h2><div class="card"><button id="fa" onclick="api('set?force=auto')">自動 (ME8 在就讓)</button><button id="fo" onclick="api('set?force=on')">強制當 master</button><button id="ff" onclick="api('set?force=off')">只側錄</button></div>
 <script>
 function setsp(v){sp.value=v;spv.textContent=v;api('set?speed='+v)}
@@ -168,6 +255,9 @@ function show(j){
  const NM=['','黃車','黃人','紅車','','眼睛','紅人','ER'];let a=[],b=[];for(let i=0;i<8;i++){if(j.d0&(1<<i))a.push(NM[i]||('bit'+i));if(j.d1&(1<<i))b.push(NM[i]||('bit'+i));}
  s+='\n顯示器 A: '+(a.length?'<span class=ok>'+a.join('+')+'</span>':'-')+'   顯示器 B: '+(b.length?'<span class=ok>'+b.join('+')+'</span>':'-');
  if(j.jb122!='--'){let b4=parseInt(j.jb122.split(' ')[4],16);let o=[];if(b4&8)o.push('A DZ');if(b4&0x80)o.push('A alert');if(b4&4)o.push('B DZ');if(b4&0x40)o.push('B alert');s+='\nJB J16 輸出: '+(o.length?o.join(', '):'無');}
+ s+='\n車輛 CAN (CAN2): '+(!j.vChip?'無 (單 CAN 板)':(!j.vLock?'<span class=bad>偵測鮑率中 '+j.vCfg+'</span>':(j.vUse?'<span class=ok>'+j.vSrc+' '+j.vSpd+' km/h → 使用中</span>':'<span class=bad>'+j.vCfg+' 有流量('+j.vAll+') 但沒有車速訊息，使用手動車速</span>')));
+ s+='\n送給 JB 的車速: '+j.eff+' km/h';
+ ak0.className=j.vAck?'':'on';ak1.className=j.vAck?'on':'';
  sw.innerHTML=j.sweep>=0?('<span class=ok>目前 byte'+(j.sweep>>3)+' bit'+(j.sweep&7)+' (0x'+(1<<(j.sweep&7)).toString(16).toUpperCase().padStart(2,'0')+')</span>'):'關閉';
  swb.className=j.sweep>=0?'on':'';
  st.innerHTML=s; spv.textContent=j.speed; sp.value=j.speed;
@@ -192,6 +282,9 @@ static void sendStatusJson() {
   j += ",\"speed\":" + String(g_speed) + ",\"yaw\":" + String(fabsf(g_turnYaw), 1) + ",\"turn\":\"" + turn + "\"";
   j += ",\"force\":" + String(g_force) + ",\"invert\":" + String(g_yawInvert ? 1 : 0);
   j += ",\"d0\":" + String(g_disp[0]) + ",\"d1\":" + String(g_disp[1]) + ",\"sweep\":" + String(g_sweep) + ",\"jb122\":\"" + ((g_last122 && millis() - g_last122 < 1500) ? hex8(g_jb122) : String("--")) + "\"";
+  j += ",\"vChip\":" + String(g_vehChip ? 1 : 0) + ",\"vLock\":" + String(g_vehLocked ? 1 : 0) + ",\"vCfg\":\"" + String(VEH_CFG[g_vehCfg][0]) + "k/" + String(VEH_CFG[g_vehCfg][1]) + "MHz\"";
+  j += ",\"vAck\":" + String(g_vehAck ? 1 : 0);
+  j += ",\"vUse\":" + String(vehFresh() ? 1 : 0) + ",\"vSpd\":" + String(g_vehSpeed, 1) + ",\"vSrc\":\"" + String(g_vehSrc) + "\",\"vAll\":" + String(g_vehAll) + ",\"eff\":" + String(effSpeed());
   j += ",\"rx\":" + String(g_rxCount) + ",\"tx\":" + String(g_txCount) + ",\"bus\":\"" + String(s.state == TWAI_STATE_RUNNING ? "ok" : "err") + "\"}";
   g_http.send(200, "application/json", j);
 }
@@ -202,6 +295,7 @@ static void apiSet() {
   if (g_http.hasArg("yaw")) g_yawMag = fabsf(g_http.arg("yaw").toFloat());
   if (g_http.hasArg("turn")) { String t = g_http.arg("turn"); g_turnYaw = t == "left" ? g_yawMag : t == "right" ? -g_yawMag : 0; }
   if (g_http.hasArg("invert")) { g_yawInvert = !g_yawInvert; g_prefs.putBool("inv", g_yawInvert); }
+  if (g_http.hasArg("ack")) { g_vehAck = g_http.arg("ack").toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); }
   if (g_http.hasArg("force")) { String f = g_http.arg("force"); g_force = f == "on" ? 1 : f == "off" ? -1 : 0; }
   sendStatusJson();
 }
@@ -222,6 +316,7 @@ static void apiCam() {
 }
 
 static void status() {
+  Serial.printf("# veh=%s%.1f ", vehFresh() ? "" : "stale:", g_vehSpeed);
   Serial.printf("# master=%d foreign760=%d(%lu) force=%d speed=%u yaw=%.1f mask=0x%02X%s jb123=%s rx=%lu tx=%lu ap=%s clients=%d\n",
     g_master, foreignMasterPresent(), g_foreignCount, g_force, g_speed, g_turnYaw, g_mask, g_maskLearned ? "(learned)" : "",
     hex8(g_jb123).c_str(), g_rxCount, g_txCount, WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum());
@@ -237,9 +332,18 @@ static void handleLine(String l) {
     case 'F': g_force = a.equalsIgnoreCase("on") ? 1 : a.equalsIgnoreCase("off") ? -1 : 0; status(); break;
     case 'E': g_echo = a.toInt() != 0; break;
     case 'X': { int sp = a.indexOf(' '); g_sweep = -1; g_disp[0] = strtoul(a.c_str(), nullptr, 16); g_disp[1] = sp > 0 ? strtoul(a.substring(sp + 1).c_str(), nullptr, 16) : 0; Serial.printf("# 0x1FF %02X %02X\n", g_disp[0], g_disp[1]); break; }
-    case 'W': g_sweep = a.toInt() ? 0 : -1; g_sweepNext = millis() + SWEEP_STEP_MS; if (g_sweep >= 0) setSweepBit(); else g_disp[0] = g_disp[1] = 0; Serial.printf("# sweep %s\n", g_sweep >= 0 ? "on" : "off"); break;
+    case 'V': Serial.printf("# CAN2 chip=%d locked=%d cfg=%dk/%dMHz frames=%lu speedFrames=%lu fresh=%d src=%s speed=%.2f eff=%u\n", g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], g_vehAll, g_vehFrames, vehFresh(), g_vehSrc, g_vehSpeed, effSpeed()); break;
+    case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
+              Serial.printf("# CAN2 %s\n", g_vehAck ? "BENCH ACK mode (normal, ACKs frames) - do not use on a vehicle" : "listen-only"); break;
+    case 'C': if (a.equalsIgnoreCase("auto")) { g_vehLocked = false; g_vehProbeNext = 0; Serial.println("# CAN2 auto-detect restarted"); }
+              else { int kb = a.toInt(), sp = a.indexOf(' '), mz = sp > 0 ? a.substring(sp + 1).toInt() : 16;
+                     for (int i = 0; i < 6; i++) if (VEH_CFG[i][0] == kb && VEH_CFG[i][1] == mz) g_vehCfg = i;
+                     g_vehLocked = vehInit(kb, mz); Serial.printf("# CAN2 forced %d kbps / %d MHz -> %s\n", kb, mz, g_vehLocked ? "ok" : "FAIL"); }
+              break;
+    case 'W': if (a.startsWith("V") || a.startsWith("v")) { g_vehEcho = a.substring(1).toInt() != 0; break; }
+              g_sweep = a.toInt() ? 0 : -1; g_sweepNext = millis() + SWEEP_STEP_MS; if (g_sweep >= 0) setSweepBit(); else g_disp[0] = g_disp[1] = 0; Serial.printf("# sweep %s\n", g_sweep >= 0 ? "on" : "off"); break;
     case 'M': { uint8_t m = strtoul(a.c_str(), nullptr, 16); for (int i = 1; i <= 5; i++) g_slotSeen[i] = (m >> i) & 1 ? millis() + 86400000UL : 0; status(); break; }
-    default: Serial.println("# ? S Y F E M X W");
+    default: Serial.println("# ? V S Y F E M X W C A  (W V1 = echo vehicle frames, A 1 = CAN2 bench ACK mode)");
   }
 }
 
@@ -250,6 +354,12 @@ void setup() {
   g_prefs.begin("kit", false);
   g_speed = g_prefs.getUChar("speed", DEFAULT_SPEED); g_yawInvert = g_prefs.getBool("inv", false);
   twaiStart(true);
+  g_vspi = new SPIClass(FSPI); g_vspi->begin(V_SCK, V_MISO, V_MOSI, V_CS); pinMode(V_INT, INPUT_PULLUP);
+  g_mcp = new MCP2515(V_CS, 10000000, g_vspi);
+  g_vehCfg = g_prefs.getUChar("vcfg", 0) % 6;
+  g_vehChip = vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
+  g_vehProbeNext = millis() + VEH_PROBE_MS;
+  Serial.printf("# CAN2 (XL2515) %s\n", g_vehChip ? "present, auto-detecting vehicle bus" : "not found (single-CAN board)");
   WiFi.mode(WIFI_AP); WiFi.softAP(AP_SSID, AP_PASS);
   g_http.on("/", []() { g_http.send_P(200, "text/html", PAGE); });
   g_http.on("/api/status", sendStatusJson);
@@ -263,6 +373,7 @@ void setup() {
 void loop() {
   static String line; static uint32_t nextBurst = 0, nextAux = 0;
   handleRx();
+  vehPoll();
   twai_status_info_t s; if (twai_get_status_info(&s) == ESP_OK) {
     if (s.state == TWAI_STATE_BUS_OFF) twai_initiate_recovery(); else if (s.state == TWAI_STATE_STOPPED) twai_start();
   }
