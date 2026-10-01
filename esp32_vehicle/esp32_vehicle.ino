@@ -14,6 +14,8 @@
  *    Bitrate 250/500 k + crystal 8/16/20 MHz auto-detected, remembered. A config is only accepted once a known
  *    speed message decodes (at a wrong bitrate the XL2515 delivers garbage frames); 5 s without speed -> re-probe.
  *    "C <kbps> <mhz>" forces a config (saved), "C auto" returns to auto-detect.
+ *    Once the speed message is known, the XL2515 hardware filters pass only that message (a passenger-car bus
+ *    carries ~1800 frames/s; with 2 RX buffers the speed frame was occasionally lost -> momentary 0 km/h).
  *  - Vehicle speed older than 500 ms -> 0 km/h is sent (never a stale or default speed).
  *  - 0x703 gyro: recorded ME6 sequence (no IMU on the board).
  *
@@ -61,7 +63,7 @@ static int      g_gyroIdx = 0;
 // ---- CAN2 / vehicle ----
 static SPIClass *g_vspi = nullptr;
 static MCP2515  *g_mcp = nullptr;
-static bool     g_vehChip = false, g_vehLocked = false, g_vehAck = false, g_vehForced = false;
+static bool     g_vehChip = false, g_vehLocked = false, g_vehAck = false, g_vehForced = false, g_vehFiltered = false;
 static int      g_vehCfg = 0;
 static const int VEH_CFG[][2] = { {250, 16}, {500, 16}, {250, 8}, {500, 8}, {250, 20}, {500, 20} };
 static uint32_t g_vehProbeNext = 0, g_vehLastMs = 0, g_vehFrames = 0, g_vehSpeedFrames = 0;
@@ -110,8 +112,26 @@ static bool vehInit(int kbps, int mhz) {
   if (!g_mcp) return false;
   CAN_SPEED sp = kbps == 500 ? CAN_500KBPS : CAN_250KBPS;
   CAN_CLOCK ck = mhz == 8 ? MCP_8MHZ : mhz == 20 ? MCP_20MHZ : MCP_16MHZ;
+  g_vehFiltered = false;                                // reset() leaves the masks at 0 = accept everything
   if (g_mcp->reset() != MCP2515::ERROR_OK || g_mcp->setBitrate(sp, ck) != MCP2515::ERROR_OK) return false;
   return (g_vehAck ? g_mcp->setNormalMode() : g_mcp->setListenOnlyMode()) == MCP2515::ERROR_OK;
+}
+
+// pass only the speed message we decode (both RX buffers get the same mask/filter)
+static void vehApplyFilter() {
+  bool ext; uint32_t mask, id;
+  if (!strcmp(g_vehSrc, "CUSTOM"))    { ext = g_pExt; id = g_pId; mask = ext ? 0x1FFFFFFF : 0x7FF; }
+  else if (!strcmp(g_vehSrc, "RAC"))  { ext = true; id = 0x0CFF0C22; mask = 0x1FFFFFFF; }
+  else if (!strcmp(g_vehSrc, "CCVS")) { ext = true; id = 0x00FEF100; mask = 0x00FFFF00; }   // any priority / source address
+  else if (!strcmp(g_vehSrc, "WSI"))  { ext = true; id = 0x00FEBF00; mask = 0x00FFFF00; }
+  else return;
+  bool ok = g_mcp->setFilterMask(MCP2515::MASK0, ext, mask) == MCP2515::ERROR_OK
+         && g_mcp->setFilterMask(MCP2515::MASK1, ext, mask) == MCP2515::ERROR_OK;
+  const MCP2515::RXF rxf[6] = {MCP2515::RXF0, MCP2515::RXF1, MCP2515::RXF2, MCP2515::RXF3, MCP2515::RXF4, MCP2515::RXF5};
+  for (int i = 0; i < 6 && ok; i++) ok = g_mcp->setFilter(rxf[i], ext, id) == MCP2515::ERROR_OK;
+  ok = ok && (g_vehAck ? g_mcp->setNormalMode() : g_mcp->setListenOnlyMode()) == MCP2515::ERROR_OK;
+  if (!ok) vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);   // fall back to accept-all
+  g_vehFiltered = ok;
 }
 
 static void vehPoll() {
@@ -154,6 +174,7 @@ static void vehPoll() {
     }
   }
   if (!g_vehLocked && g_vehSpeedFrames != speedBefore) { g_vehLocked = true; g_prefs.putUChar("vcfg", g_vehCfg); }
+  if (g_vehLocked && !g_vehFiltered && g_vehSpeedFrames != speedBefore) vehApplyFilter();
 }
 
 static uint8_t outSpeed() {
@@ -189,12 +210,12 @@ static void masterBurst() {
 static void status() {
   bool jbFresh = g_last123 && millis() - g_last123 < 1500;
   Serial.printf("{\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,"
-                "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"ack\":%d},"
+                "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"filtered\":%d,\"ack\":%d},"
                 "\"prof\":{\"en\":%d,\"id\":\"%lX\",\"ext\":%d,\"byte\":%u,\"be\":%d,\"scale\":%g},"
                 "\"out\":{\"speed\":%u,\"blink\":%u},\"test\":{\"speed\":%d,\"blink\":%d,\"disp\":\"%02X %02X\"},\"rx1\":%lu,\"tx1\":%lu,\"uptime\":%lu}\n",
     g_master, foreignMaster(), g_jb123[0], g_jb123[1], g_jb123[2], g_jb123[3], g_jb123[4], g_jb123[5], g_jb123[6], g_jb123[7],
-    jbFresh && !(g_jb123[7] & 0x80), g_stickyMask,
-    g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehAck,
+    jbFresh && !(g_jb123[7] & 0x80) && (g_jb123[7] & 0x3F) == (g_stickyMask & 0x3F), g_stickyMask,
+    g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehFiltered, g_vehAck,
     g_pEn, (unsigned long)g_pId, g_pExt, g_pByte, g_pBE, g_pScale,
     outSpeed(), outBlink(), g_testSpeed, g_testBlink, g_disp[0], g_disp[1], g_rx1, g_tx1, millis() / 1000);
 }
@@ -220,6 +241,7 @@ static void handleLine(String l) {
       else { Serial.println("{\"error\":\"P <id hex> <byte 0-6> <BE|LE> <scale> [X]\"}"); return; }
       g_prefs.putBool("pen", g_pEn); g_prefs.putULong("pid", g_pId); g_prefs.putUChar("pbyte", g_pByte);
       g_prefs.putBool("pbe", g_pBE); g_prefs.putFloat("psc", g_pScale); g_prefs.putBool("pext", g_pExt);
+      vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); g_vehLastMs = 0; g_vehSrc[0] = 0;   // reopen filters for the new message
       break; }
     case 'C': if (a.equalsIgnoreCase("auto")) { g_vehForced = false; g_vehLocked = false; g_vehProbeNext = millis(); g_prefs.putBool("vforce", false); }
               else { int kb = a.toInt(), sp = a.indexOf(' '), mz = sp > 0 ? a.substring(sp + 1).toInt() : 16;
@@ -227,7 +249,7 @@ static void handleLine(String l) {
                      g_vehForced = g_vehLocked = vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
                      g_prefs.putUChar("vcfg", g_vehCfg); g_prefs.putBool("vforce", g_vehForced); }
               break;
-    case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); break;
+    case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); break;   // filters reopen, re-applied on next speed frame
     default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto\"}"); return;
   }
   status();
