@@ -11,7 +11,9 @@
  *  - 0x760 byte7 unit mask = every side unit ever heard (0x610..0x650), never shrinks.
  *  - Vehicle speed + left/right blinkers from CAN2: RAC-700 0x0CFF0C22 (D6-D7 LE x0.01 km/h, D1 right, D2 left),
  *    J1939 CCVS PGN 65265 (D1-D2 /256), J1939 WSI PGN 65215 (D0-D1 /256, only if nothing better).
- *    Bitrate 250/500 k + crystal 8/16/20 MHz auto-detected, remembered.
+ *    Bitrate 250/500 k + crystal 8/16/20 MHz auto-detected, remembered. A config is only accepted once a known
+ *    speed message decodes (at a wrong bitrate the XL2515 delivers garbage frames); 5 s without speed -> re-probe.
+ *    "C <kbps> <mhz>" forces a config (saved), "C auto" returns to auto-detect.
  *  - Vehicle speed older than 500 ms -> 0 km/h is sent (never a stale or default speed).
  *  - 0x703 gyro: recorded ME6 sequence (no IMU on the board).
  *
@@ -22,6 +24,8 @@
  *   D <b0> <b1> side-display test via 0x1FF (hex, e.g. "D 40 00" = red pedestrian on Port A; "D 0 0" = off)
  *   L 1|0      log all CAN frames (CAN1 as "id = ...", CAN2 prefixed "V ")
  *   A 1|0      CAN2 bench ACK mode (only with a lone USB-CAN tool on CAN2; not saved)
+ *   P <id> <byte> <BE|LE> <scale> [X]   custom speed message, saved (X = 29-bit ID). Example Ford Kuga:
+ *              "P 202 6 BE 0.01" (0x202 bytes 6-7 big-endian x0.01 km/h). "P 0" = off. Checked before the built-ins.
  * 0x1FF bits (byte0 = Port A left, byte1 = Port B right): 02 yellow vehicle, 04 yellow pedestrian,
  *   08 red vehicle, 20 eye, 40 red pedestrian, 80 ER.
  */
@@ -57,13 +61,16 @@ static int      g_gyroIdx = 0;
 // ---- CAN2 / vehicle ----
 static SPIClass *g_vspi = nullptr;
 static MCP2515  *g_mcp = nullptr;
-static bool     g_vehChip = false, g_vehLocked = false, g_vehAck = false;
+static bool     g_vehChip = false, g_vehLocked = false, g_vehAck = false, g_vehForced = false;
 static int      g_vehCfg = 0;
 static const int VEH_CFG[][2] = { {250, 16}, {500, 16}, {250, 8}, {500, 8}, {250, 20}, {500, 20} };
 static uint32_t g_vehProbeNext = 0, g_vehLastMs = 0, g_vehFrames = 0, g_vehSpeedFrames = 0;
 static float    g_vehSpeed = 0;
 static uint8_t  g_vehBlink = 0;                  // 0x760 byte0 bits: 0x04 right, 0x02 left
 static char     g_vehSrc[20] = "";
+// custom speed message (saved): id, 29-bit?, first byte, big-endian?, scale
+static bool     g_pEn = false, g_pExt = false, g_pBE = true;
+static uint32_t g_pId = 0; static uint8_t g_pByte = 0; static float g_pScale = 0.01f;
 
 // ---- test overrides (serial / phone), all expire ----
 static int      g_testSpeed = -1; static uint32_t g_testSpeedUntil = 0;
@@ -109,10 +116,13 @@ static bool vehInit(int kbps, int mhz) {
 
 static void vehPoll() {
   if (!g_vehChip) return;
+  // locked config lost its speed message for 5 s (wrong saved config / other vehicle) -> probe again
+  if (g_vehLocked && !g_vehForced && g_vehLastMs && millis() - g_vehLastMs > 5000) { g_vehLocked = false; g_vehProbeNext = millis(); }
   if (!g_vehLocked && due(g_vehProbeNext)) {           // background auto-detect
     g_vehCfg = (g_vehCfg + 1) % 6; g_vehProbeNext = millis() + VEH_PROBE_MS;
     vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
   }
+  uint32_t speedBefore = g_vehSpeedFrames;
   struct can_frame f;
   for (int n = 0; n < 16; n++) {
     uint8_t ints = g_mcp->getInterrupts();               // XL2515: read CANINTF, not the READ STATUS shortcut
@@ -121,11 +131,16 @@ static void vehPoll() {
     bool ok = g_mcp->readMessage(rxb, &f) == MCP2515::ERROR_OK;
     if (g_mcp->getInterrupts() & (rxb == MCP2515::RXB0 ? MCP2515::CANINTF_RX0IF : MCP2515::CANINTF_RX1IF)) g_mcp->clearInterrupts();
     if (!ok) continue;
-    if (!g_vehLocked) { g_vehLocked = true; g_prefs.putUChar("vcfg", g_vehCfg); }
     g_vehFrames++;
     bool ext = f.can_id & CAN_EFF_FLAG; uint32_t id = f.can_id & (ext ? CAN_EFF_MASK : CAN_SFF_MASK);
     logFrame("V ", id, f.can_dlc, f.data, ext ? 2 : 0);
+    if (g_pEn && id == g_pId && ext == g_pExt && f.can_dlc >= g_pByte + 2) {         // custom profile
+      uint16_t raw = g_pBE ? (f.data[g_pByte] << 8 | f.data[g_pByte + 1]) : (f.data[g_pByte + 1] << 8 | f.data[g_pByte]);
+      g_vehSpeed = raw * g_pScale; g_vehBlink = 0; g_vehLastMs = millis(); g_vehSpeedFrames++; strcpy(g_vehSrc, "CUSTOM");
+      continue;
+    }
     if (!ext) continue;
+    if (g_pEn && vehFresh() && !strcmp(g_vehSrc, "CUSTOM")) continue;               // custom profile wins
     if (id == 0x0CFF0C22UL && f.can_dlc >= 8) {                                   // RAC-700
       g_vehSpeed = (f.data[6] | (f.data[7] << 8)) * 0.01f;
       g_vehBlink = (f.data[1] ? 0x04 : 0) | (f.data[2] ? 0x02 : 0);
@@ -138,6 +153,7 @@ static void vehPoll() {
       if (raw < 0xFB00) { g_vehSpeed = raw / 256.0f; g_vehBlink = 0; g_vehLastMs = millis(); g_vehSpeedFrames++; strcpy(g_vehSrc, "WSI"); }
     }
   }
+  if (!g_vehLocked && g_vehSpeedFrames != speedBefore) { g_vehLocked = true; g_prefs.putUChar("vcfg", g_vehCfg); }
 }
 
 static uint8_t outSpeed() {
@@ -173,11 +189,13 @@ static void masterBurst() {
 static void status() {
   bool jbFresh = g_last123 && millis() - g_last123 < 1500;
   Serial.printf("{\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,"
-                "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"ack\":%d},"
+                "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"ack\":%d},"
+                "\"prof\":{\"en\":%d,\"id\":\"%lX\",\"ext\":%d,\"byte\":%u,\"be\":%d,\"scale\":%g},"
                 "\"out\":{\"speed\":%u,\"blink\":%u},\"test\":{\"speed\":%d,\"blink\":%d,\"disp\":\"%02X %02X\"},\"rx1\":%lu,\"tx1\":%lu,\"uptime\":%lu}\n",
     g_master, foreignMaster(), g_jb123[0], g_jb123[1], g_jb123[2], g_jb123[3], g_jb123[4], g_jb123[5], g_jb123[6], g_jb123[7],
     jbFresh && !(g_jb123[7] & 0x80), g_stickyMask,
-    g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehAck,
+    g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehAck,
+    g_pEn, (unsigned long)g_pId, g_pExt, g_pByte, g_pBE, g_pScale,
     outSpeed(), outBlink(), g_testSpeed, g_testBlink, g_disp[0], g_disp[1], g_rx1, g_tx1, millis() / 1000);
 }
 
@@ -192,8 +210,25 @@ static void handleLine(String l) {
     case 'D': { int sp = a.indexOf(' '); g_disp[0] = strtoul(a.c_str(), nullptr, 16); g_disp[1] = sp > 0 ? strtoul(a.substring(sp + 1).c_str(), nullptr, 16) : 0;
                 g_dispUntil = until; if (!g_disp[0] && !g_disp[1]) g_dispClearUntil = millis() + 1500; break; }
     case 'L': g_log = a.toInt() != 0; break;
+    case 'P': {
+      // P <id> <byte> <BE|LE> <scale> [X]
+      char ids[12] = "", en[4] = "BE", x[4] = ""; unsigned b = 0; float sc = 0.01f;
+      int n = sscanf(a.c_str(), "%11s %u %3s %f %3s", ids, &b, en, &sc, x);
+      uint32_t id = strtoul(ids, nullptr, 16);
+      if (n < 1 || id == 0) { g_pEn = false; }
+      else if (n >= 4 && b <= 6 && sc > 0) { g_pEn = true; g_pId = id; g_pByte = b; g_pBE = toupper(en[0]) == 'B'; g_pScale = sc; g_pExt = toupper(x[0]) == 'X' || id > 0x7FF; }
+      else { Serial.println("{\"error\":\"P <id hex> <byte 0-6> <BE|LE> <scale> [X]\"}"); return; }
+      g_prefs.putBool("pen", g_pEn); g_prefs.putULong("pid", g_pId); g_prefs.putUChar("pbyte", g_pByte);
+      g_prefs.putBool("pbe", g_pBE); g_prefs.putFloat("psc", g_pScale); g_prefs.putBool("pext", g_pExt);
+      break; }
+    case 'C': if (a.equalsIgnoreCase("auto")) { g_vehForced = false; g_vehLocked = false; g_vehProbeNext = millis(); g_prefs.putBool("vforce", false); }
+              else { int kb = a.toInt(), sp = a.indexOf(' '), mz = sp > 0 ? a.substring(sp + 1).toInt() : 16;
+                     for (int i = 0; i < 6; i++) if (VEH_CFG[i][0] == kb && VEH_CFG[i][1] == mz) g_vehCfg = i;
+                     g_vehForced = g_vehLocked = vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
+                     g_prefs.putUChar("vcfg", g_vehCfg); g_prefs.putBool("vforce", g_vehForced); }
+              break;
     case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); break;
-    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0\"}"); return;
+    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto\"}"); return;
   }
   status();
 }
@@ -206,7 +241,10 @@ void setup() {
   g_vspi = new SPIClass(FSPI); g_vspi->begin(V_SCK, V_MISO, V_MOSI, V_CS); pinMode(V_INT, INPUT_PULLUP);
   g_mcp = new MCP2515(V_CS, 10000000, g_vspi);
   g_vehCfg = g_prefs.getUChar("vcfg", 0) % 6;
+  g_pEn = g_prefs.getBool("pen", false); g_pId = g_prefs.getULong("pid", 0); g_pByte = g_prefs.getUChar("pbyte", 0);
+  g_pBE = g_prefs.getBool("pbe", true); g_pScale = g_prefs.getFloat("psc", 0.01f); g_pExt = g_prefs.getBool("pext", false);
   g_vehChip = vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
+  g_vehForced = g_vehLocked = g_vehChip && g_prefs.getBool("vforce", false);
   g_vehProbeNext = millis() + VEH_PROBE_MS;
 }
 
