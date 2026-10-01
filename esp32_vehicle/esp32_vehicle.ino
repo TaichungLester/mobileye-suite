@@ -6,9 +6,13 @@
  * Build : arduino-cli, FQBN esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default, lib autowp-mcp2515
  *
  * Behaviour
- *  - Listens 2.5 s at boot, then acts as master (0x700 + 0x760 + 0x703 every 74 ms) unless a real master is
- *    sending 0x760 (then it only listens; takes over again 1 s after the real master disappears).
- *  - 0x760 byte7 unit mask = every side unit ever heard (0x610..0x650), never shrinks.
+ *  - Acts as master (0x700 + 0x760 + 0x703 every 74 ms) unless a real master is sending 0x760 (then it only
+ *    listens; takes over again 1 s after the real master disappears).
+ *  - The JB latches the unit mask of the FIRST 0x760 it sees, and the kit, JB and side units power up together.
+ *    So the camera set is saved in NVS (learned at installation) and the first 0x760 is held back until every
+ *    saved unit is transmitting (max 20 s, then the saved mask is declared anyway so the JB flags the missing unit).
+ *    No saved set yet: listen 8 s, then declare what was heard and save it. "M 0" forgets the set, "M <hex>" sets it.
+ *  - 0x760 byte7 unit mask = saved set | every side unit heard since boot (0x610..0x650), never shrinks.
  *  - Vehicle speed + left/right blinkers from CAN2: RAC-700 0x0CFF0C22 (D6-D7 LE x0.01 km/h, D1 right, D2 left),
  *    J1939 CCVS PGN 65265 (D1-D2 /256), J1939 WSI PGN 65215 (D0-D1 /256, only if nothing better).
  *    Bitrate 250/500 k + crystal 8/16/20 MHz auto-detected, remembered. A config is only accepted once a known
@@ -45,7 +49,8 @@
 #define V_SCK 21
 #define V_MOSI 41
 #define V_MISO 42
-#define BOOT_LISTEN_MS 2500
+#define READY_MAX_MS 20000          // saved units not all present by then -> start anyway
+#define FIRST_INSTALL_LISTEN_MS 8000 // no saved set: learn for this long before the first 0x760
 #define FOREIGN_MASTER_TIMEOUT_MS 1000
 #define VEH_TIMEOUT_MS 500
 #define VEH_PROBE_MS 1500
@@ -57,6 +62,8 @@ static Preferences g_prefs;
 static bool     g_listen = true, g_master = false, g_log = false;
 static uint32_t g_lastForeign760 = 0, g_last123 = 0, g_rx1 = 0, g_tx1 = 0, g_t0us = 0;
 static uint8_t  g_foreignMask = 0x01, g_stickyMask = 0x01, g_jb123[8] = {0};
+static uint8_t  g_savedMask = 0;                 // camera set learned at installation (NVS "mask"), 0 = none yet
+static bool     g_ready = false;                 // first 0x760 allowed
 static uint32_t g_slotSeen[6] = {0};
 static int      g_gyroIdx = 0;
 
@@ -195,9 +202,24 @@ static void rx1() {
   }
 }
 
-static void masterBurst() {
+static uint8_t liveMask() { uint8_t m = 0x01; uint32_t now = millis(); for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000) m |= 1 << i; return m; }
+
+static void updateReady() {
+  g_stickyMask |= liveMask();
+  if (g_savedMask && (g_stickyMask | g_savedMask) != g_savedMask && g_ready) {   // a unit was added after installation
+    g_savedMask |= g_stickyMask; g_prefs.putUChar("mask", g_savedMask);
+  }
+  if (g_ready) return;
   uint32_t now = millis();
-  for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000) g_stickyMask |= 1 << i;
+  if (g_savedMask) g_ready = (g_stickyMask & g_savedMask) == g_savedMask || now > READY_MAX_MS;
+  else g_ready = now > FIRST_INSTALL_LISTEN_MS;
+  if (g_ready) {
+    if (!g_savedMask && g_stickyMask != 0x01) { g_savedMask = g_stickyMask; g_prefs.putUChar("mask", g_savedMask); }
+    g_stickyMask |= g_savedMask;                         // declare the full installed set, even if a unit is missing
+  }
+}
+
+static void masterBurst() {
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
     if (f.id == 0x760) { f.data[0] = outBlink(); f.data[1] = 0xAF; f.data[2] = outSpeed(); f.data[7] = g_stickyMask; }
@@ -209,12 +231,12 @@ static void masterBurst() {
 
 static void status() {
   bool jbFresh = g_last123 && millis() - g_last123 < 1500;
-  Serial.printf("{\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,"
+  Serial.printf("{\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,\"savedMask\":%u,\"ready\":%d,\"live\":%u,"
                 "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"filtered\":%d,\"ack\":%d},"
                 "\"prof\":{\"en\":%d,\"id\":\"%lX\",\"ext\":%d,\"byte\":%u,\"be\":%d,\"scale\":%g},"
                 "\"out\":{\"speed\":%u,\"blink\":%u},\"test\":{\"speed\":%d,\"blink\":%d,\"disp\":\"%02X %02X\"},\"rx1\":%lu,\"tx1\":%lu,\"uptime\":%lu}\n",
     g_master, foreignMaster(), g_jb123[0], g_jb123[1], g_jb123[2], g_jb123[3], g_jb123[4], g_jb123[5], g_jb123[6], g_jb123[7],
-    jbFresh && !(g_jb123[7] & 0x80) && (g_jb123[7] & 0x3F) == (g_stickyMask & 0x3F), g_stickyMask,
+    jbFresh && !(g_jb123[7] & 0x80) && (g_jb123[7] & 0x3F) == (g_stickyMask & 0x3F), g_stickyMask, g_savedMask, g_ready, liveMask(),
     g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehFiltered, g_vehAck,
     g_pEn, (unsigned long)g_pId, g_pExt, g_pByte, g_pBE, g_pScale,
     outSpeed(), outBlink(), g_testSpeed, g_testBlink, g_disp[0], g_disp[1], g_rx1, g_tx1, millis() / 1000);
@@ -231,6 +253,8 @@ static void handleLine(String l) {
     case 'D': { int sp = a.indexOf(' '); g_disp[0] = strtoul(a.c_str(), nullptr, 16); g_disp[1] = sp > 0 ? strtoul(a.substring(sp + 1).c_str(), nullptr, 16) : 0;
                 g_dispUntil = until; if (!g_disp[0] && !g_disp[1]) g_dispClearUntil = millis() + 1500; break; }
     case 'L': g_log = a.toInt() != 0; break;
+    case 'M': g_savedMask = strtoul(a.c_str(), nullptr, 16) & 0x3F; if (g_savedMask) g_savedMask |= 0x01;
+              g_prefs.putUChar("mask", g_savedMask); break;   // takes effect at the next power-up
     case 'P': {
       // P <id> <byte> <BE|LE> <scale> [X]
       char ids[12] = "", en[4] = "BE", x[4] = ""; unsigned b = 0; float sc = 0.01f;
@@ -250,7 +274,7 @@ static void handleLine(String l) {
                      g_prefs.putUChar("vcfg", g_vehCfg); g_prefs.putBool("vforce", g_vehForced); }
               break;
     case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); break;   // filters reopen, re-applied on next speed frame
-    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto\"}"); return;
+    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto M <hex>|0\"}"); return;
   }
   status();
 }
@@ -263,6 +287,7 @@ void setup() {
   g_vspi = new SPIClass(FSPI); g_vspi->begin(V_SCK, V_MISO, V_MOSI, V_CS); pinMode(V_INT, INPUT_PULLUP);
   g_mcp = new MCP2515(V_CS, 10000000, g_vspi);
   g_vehCfg = g_prefs.getUChar("vcfg", 0) % 6;
+  g_savedMask = g_prefs.getUChar("mask", 0);
   g_pEn = g_prefs.getBool("pen", false); g_pId = g_prefs.getULong("pid", 0); g_pByte = g_prefs.getUChar("pbyte", 0);
   g_pBE = g_prefs.getBool("pbe", true); g_pScale = g_prefs.getFloat("psc", 0.01f); g_pExt = g_prefs.getBool("pext", false);
   g_vehChip = vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
@@ -283,7 +308,8 @@ void loop() {
   if ((g_disp[0] || g_disp[1]) && due(g_dispUntil)) { g_disp[0] = g_disp[1] = 0; g_dispClearUntil = millis() + 1500; }
   bool dispTx = g_disp[0] || g_disp[1] || !due(g_dispClearUntil);
 
-  bool wantMaster = !foreignMaster() && millis() > BOOT_LISTEN_MS;
+  updateReady();
+  bool wantMaster = !foreignMaster() && g_ready;
   bool wantTx = wantMaster || dispTx;
   if (wantTx == g_listen) twaiStart(!wantTx);
   g_master = wantMaster;
