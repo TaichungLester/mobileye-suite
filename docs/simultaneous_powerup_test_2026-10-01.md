@@ -25,5 +25,6 @@ and the side units start last, so a fixed 2.5 s listen window could declare an i
 | 5 | 0x09 | `01 00 00 01 00 00 C9 09` | normal, 539 frames / 15 s |
 
 - The JB acknowledged the MOIS on every run; the latching problem is solved.
-- Run 2 was a MOIS-side fault (the JB correctly flagged it as a system error). Cause not identified; suspected supply
-  dip at power-up with everything on one supply. Not reproduced in runs 3-5.
+- Run 2 was a MOIS-side fault (the JB correctly flagged it as a system error). Per the tester the USB cable was plugged
+  in too early, while the system was still powering up; runs 3-5 with the USB plugged in later were all normal.
+  Field note: connect a laptop / phone only after the system has finished starting (about 30 s).
