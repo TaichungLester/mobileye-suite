@@ -65,6 +65,11 @@ static uint8_t  g_foreignMask = 0x01, g_stickyMask = 0x01, g_jb123[8] = {0};
 static uint8_t  g_savedMask = 0;                 // camera set learned at installation (NVS "mask"), 0 = none yet
 static bool     g_ready = false;                 // first 0x760 allowed
 static uint32_t g_slotSeen[6] = {0};
+static uint32_t g_slotSince[6] = {0};            // start of the current continuous presence of each slot
+// ME6/ME8 send their own 0x650 (FOE) / 0x640 messages, which look like side-unit slots 5/4. On the RAC-700 install
+// an ME8 briefly on the bus got slot 5 saved into the camera set -> JB waited for a missing unit -> ER.
+#define SLOT_IGNORE_AFTER_MASTER_MS 3000
+#define SLOT_STABLE_MS 10000             // a unit must be present this long before it is added to the saved set
 static int      g_gyroIdx = 0;
 
 // ---- CAN2 / vehicle ----
@@ -198,16 +203,28 @@ static void rx1() {
     g_rx1++; logFrame("", m.identifier, m.data_length_code, m.data, 0);
     if (m.identifier == 0x760) { g_lastForeign760 = millis(); if (m.data_length_code >= 8) g_foreignMask = m.data[7]; }
     else if (m.identifier == 0x123 && m.data_length_code >= 8) { memcpy(g_jb123, m.data, 8); g_last123 = millis(); }
-    else if (m.identifier >= 0x610 && m.identifier <= 0x650 && (m.identifier & 0xF) == 0) g_slotSeen[(m.identifier - 0x600) >> 4] = millis();
+    else if (m.identifier >= 0x610 && m.identifier <= 0x650 && (m.identifier & 0xF) == 0
+             && !(g_lastForeign760 && millis() - g_lastForeign760 < SLOT_IGNORE_AFTER_MASTER_MS)) {
+      int k = (m.identifier - 0x600) >> 4; uint32_t now = millis();
+      if (!g_slotSeen[k] || now - g_slotSeen[k] > 2000) g_slotSince[k] = now;   // new continuous presence
+      g_slotSeen[k] = now;
+    }
   }
 }
 
 static uint8_t liveMask() { uint8_t m = 0x01; uint32_t now = millis(); for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000) m |= 1 << i; return m; }
 
+static uint8_t stableMask() {   // units present continuously for SLOT_STABLE_MS
+  uint8_t m = 0x01; uint32_t now = millis();
+  for (int i = 1; i <= 5; i++) if (g_slotSeen[i] && now - g_slotSeen[i] < 2000 && now - g_slotSince[i] >= SLOT_STABLE_MS) m |= 1 << i;
+  return m;
+}
+
 static void updateReady() {
   g_stickyMask |= liveMask();
-  if (g_savedMask && (g_stickyMask | g_savedMask) != g_savedMask && g_ready) {   // a unit was added after installation
-    g_savedMask |= g_stickyMask; g_prefs.putUChar("mask", g_savedMask);
+  uint8_t st = stableMask();
+  if (g_savedMask && g_ready && (st | g_savedMask) != g_savedMask) {   // a unit added after installation, present >= 10 s
+    g_savedMask |= st; g_prefs.putUChar("mask", g_savedMask);
   }
   if (g_ready) return;
   uint32_t now = millis();
