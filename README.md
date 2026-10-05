@@ -30,6 +30,9 @@ a JB **Slave** port (it never transmits on the Master port).
   CAN2 = vehicle speed + blinkers (listen-only). Stale vehicle speed -> 0 km/h. USB serial test interface
   (`?` JSON status, `T` test speed, `B` test blinker, `D` display test; every test expires after 120 s), usable from an
   Android phone with a USB-C OTG cable and a serial-terminal app.
+- `release/` – **mass-production kit** for `esp32_vehicle` v1.0.0: merged flash image + SHA-256, esptool.exe,
+  `factory_flash.bat` / `factory_flash.ps1` (flash, write the vehicle profile, verify, log to `factory_log.csv`;
+  no Python needed) and the operator guide `量產燒錄說明.md`.
 - `esp32_canbridge/` – single-CAN sniffer + emulator with serial commands (bench tool).
 - `esp32_canbridge2/` – dual-CAN version for Waveshare ESP32-S3-CAN-2CH: CAN1 = JB CAN-A,
   CAN2 (XL2515) reads the vehicle CAN (RAC-700 message 0x0CFF0C22) for real speed.

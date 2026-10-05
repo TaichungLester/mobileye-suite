@@ -6,3 +6,5 @@ __pycache__/
 *.log
 *.csv
 esp32_canbridge_safe/
+!release/*.bin
+release/factory_log.csv
