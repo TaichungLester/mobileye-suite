@@ -11,7 +11,8 @@
  *  - The JB latches the unit mask of the FIRST 0x760 it sees, and the kit, JB and side units power up together.
  *    So the camera set is saved in NVS (learned at installation) and the first 0x760 is held back until every
  *    saved unit is transmitting (max 20 s, then the saved mask is declared anyway so the JB flags the missing unit).
- *    No saved set yet: listen 8 s, then declare what was heard and save it. "M 0" forgets the set, "M <hex>" sets it.
+ *    No saved set yet: listen 8 s, then declare what was heard and save it. "M 0" forgets the set, "M <hex>" sets it
+ *    and declares it immediately (power-cycle the JB afterwards so it latches the new set).
  *  - 0x760 byte7 unit mask = saved set | every side unit heard since boot (0x610..0x650), never shrinks.
  *  - Vehicle speed + left/right blinkers from CAN2: RAC-700 0x0CFF0C22 (D6-D7 LE x0.01 km/h, D1 right, D2 left),
  *    J1939 CCVS PGN 65265 (D1-D2 /256), J1939 WSI PGN 65215 (D0-D1 /256, only if nothing better).
@@ -271,7 +272,12 @@ static void handleLine(String l) {
                 g_dispUntil = until; if (!g_disp[0] && !g_disp[1]) g_dispClearUntil = millis() + 1500; break; }
     case 'L': g_log = a.toInt() != 0; break;
     case 'M': g_savedMask = strtoul(a.c_str(), nullptr, 16) & 0x3F; if (g_savedMask) g_savedMask |= 0x01;
-              g_prefs.putUChar("mask", g_savedMask); break;   // takes effect at the next power-up
+              g_prefs.putUChar("mask", g_savedMask);
+              // explicit admin action: declare the new set right away (may shrink) and forget units heard so far,
+              // otherwise the old in-RAM set was written straight back (RAC-700 install). Cycle the JB afterwards.
+              g_stickyMask = g_savedMask ? g_savedMask : liveMask();
+              for (int i = 1; i <= 5; i++) if (!(g_stickyMask & (1 << i))) g_slotSince[i] = millis();
+              break;
     case 'P': {
       // P <id> <byte> <BE|LE> <scale> [X]
       char ids[12] = "", en[4] = "BE", x[4] = ""; unsigned b = 0; float sc = 0.01f;
