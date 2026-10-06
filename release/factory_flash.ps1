@@ -30,11 +30,11 @@ function Find-Port {
     ForEach-Object { Get-ChildItem $_.PSPath -ErrorAction SilentlyContinue } |
     ForEach-Object { (Get-ItemProperty (Join-Path $_.PSPath "Device Parameters") -ErrorAction SilentlyContinue).PortName } |
     Where-Object { $_ -and ($present -contains $_) }
-  return ($names | Select-Object -First 1)
+  return @($names)
 }
 function Wait-Port([int]$seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
-  do { $p = Find-Port; if ($p) { return $p }; Start-Sleep -Milliseconds 300 } while ((Get-Date) -lt $deadline)
+  do { $p = @(Find-Port) | Select-Object -First 1; if ($p) { return $p }; Start-Sleep -Milliseconds 300 } while ((Get-Date) -lt $deadline)
   return $null
 }
 function Send-Cmd($sp, [string]$cmd) {
@@ -75,16 +75,25 @@ if (-not $NoFlash) {
   Read-Host "完成後按 Enter" | Out-Null
 }
 
-$port = Wait-Port 20
-if (-not $port) { Say "模組開機後找不到 COM port。" Red; Write-Log $mac "" "FAIL" "no port after reset"; exit 1 }
-Start-Sleep -Seconds 2
-$sp = New-Object System.IO.Ports.SerialPort $port, 115200, "None", 8, "One"
-$sp.ReadTimeout = 500; $sp.DtrEnable = $false; $sp.RtsEnable = $false
-try { $sp.Open() } catch { Say "無法開啟 $port : $($_.Exception.Message)" Red; Write-Log $mac $port "FAIL" "open port"; exit 1 }
+# After RESET the board re-enumerates with a NEW COM number (download-mode COM8 -> app COM17 on the first test),
+# so ask every Espressif port for a status line and keep the one that answers.
+Say "等待模組開機..." Yellow
+$sp = $null; $st = $null; $port = $null
+$deadline = (Get-Date).AddSeconds(25)
+while (-not $st -and (Get-Date) -lt $deadline) {
+  foreach ($p in @(Find-Port)) {
+    $try = New-Object System.IO.Ports.SerialPort $p, 115200, "None", 8, "One"
+    $try.ReadTimeout = 500; $try.WriteTimeout = 500; $try.DtrEnable = $true; $try.RtsEnable = $false   # the board (TinyUSB CDC) only sends while DTR is set
+    try {
+      $try.Open(); $s = Send-Cmd $try "?"
+      if ($s) { $sp = $try; $st = $s; $port = $p; break } else { $try.Close() }
+    } catch { try { $try.Close() } catch {} }
+  }
+  if (-not $st) { Start-Sleep -Milliseconds 700 }
+}
+if (-not $st) { Say "模組沒有回應 (25 秒內沒有找到開機後的模組)。" Red; Write-Log $mac "" "FAIL" "no status after reset"; exit 1 }
+Say "模組已開機 ($port)。" Green
 try {
-  $st = $null
-  for ($i = 0; $i -lt 5 -and -not $st; $i++) { $st = Send-Cmd $sp "?" }
-  if (-not $st) { Say "模組沒有回應。" Red; Write-Log $mac $port "FAIL" "no status"; exit 1 }
   Say "寫入車型設定 ($Profile)..." Yellow
   foreach ($c in $prof.cmds) { $null = Send-Cmd $sp $c }
   $st = Send-Cmd $sp "?"
