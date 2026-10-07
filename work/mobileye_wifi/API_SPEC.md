@@ -99,6 +99,9 @@ Flash事件結構/事件ID/雙站ACK未改動；尚未上傳的舊事件會以�
 | VEHICLE_STATE | 車況快照：預設每20秒記錄當下最新有效車速／跟車資訊，非區間平均、非警報 | 0x700 / 0x760 |
 | DEVICE_STATUS | 轉譯器心跳／運作狀態：預設每300秒記錄設備運行資訊，非警報 | 設備 |
 
+0.1.4 起不再新增 VEHICLE_STATE，舊離線記錄仍可能補傳；state_interval_sec 保留相容但不生效。警報原始 JSON 欄位不变。
+一般查看頁只保留警報與 DEVICE_STATUS；後者依 can_valid_mask != 0 顯示「有收到車輛 CAN」，等於0顯示「未收到車輛 CAN」。有效清單與詳細診斷只供原始資料除錯，不在一般畫面顯示。下方較詳細的顯示建議為舊版方案。
+
 `can_valid_mask`：bit0=700、bit1=760、bit2=610、bit3=620、bit4=630；樣本 1500ms 内有效。
 `fault_bits`：bit0=維護、bit1=fail-safe、bit2=遮蔽、bit3=error、bit4=主機資料過期。
 end_reason：`cleared / data_lost / monitor_disabled / reboot / ongoing`。

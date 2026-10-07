@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.1'
+VERSION = '0.1.2'
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
 COUNT_CODES = {'FCW', 'UFCW', 'LDW_LEFT', 'LDW_RIGHT', 'PCW',
@@ -135,7 +135,7 @@ class Store:
         with self.connection() as c:
             devices = [dict(r) for r in c.execute('''SELECT mac,MAX(received_ms) last_ms,
                 COUNT(*) batches,SUM(record_count) records FROM receipts GROUP BY mac''')]
-            events = [dict(r) for r in c.execute('SELECT * FROM events ORDER BY updated_ms DESC,event_id LIMIT 100')]
+            events = [dict(r) for r in c.execute("SELECT * FROM events WHERE code != 'VEHICLE_STATE' ORDER BY updated_ms DESC,event_id LIMIT 100")]
             counts = [dict(r) for r in c.execute('''SELECT mac,code,COUNT(*) count FROM events
                 WHERE code IN ('FCW','UFCW','LDW_LEFT','LDW_RIGHT','PCW',
                 'PCW_LEFT','PCW_RIGHT','PCW_FRONT') GROUP BY mac,code''')]
@@ -199,9 +199,16 @@ def page(store):
         origin = '設備' if body.get('time_valid') else '首次收件'
         value = '1 次' if body.get('measurement_type') == 'count' else (
             str(body.get('duration_sec'))+' 秒' if body.get('measurement_type') == 'duration' else '—')
-        name, status, detail = record_description(body)
+        if r['code'] == 'DEVICE_STATUS':
+            name = '設備心跳'
+            mask = body.get('can_valid_mask')
+            status = ('有收到車輛 CAN' if mask else '未收到車輛 CAN') if type(mask) is int and 0 <= mask <= 31 else 'CAN 狀態未知'
+        else:
+            name = '警報事件'
+            status = '持續中' if body.get('ongoing') else ('已結束' if 'ongoing' in body else '狀態未知')
         values = (r['mac'], r['code'], name, display_time(occurred)+' '+origin, value, status,
-                  body.get('speed_kph'), body.get('headway_sec'), can_status(body), detail,
+                  body.get('speed_kph') if r['code'] != 'DEVICE_STATUS' else None,
+                  body.get('headway_sec') if r['code'] != 'DEVICE_STATUS' else None,
                   r['version'], r['event_id'])
         rows.append('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in values)+'</tr>')
     return ('''<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
@@ -216,15 +223,14 @@ def page(store):
       <th>原始筆數含版本與重送</th></tr>'''+devices+'''</table>
       <h2>警報計次</h2><p>按獨立event_id去重，含仍持續中的警報。</p>
       <table><tr><th>MAC</th><th>代碼</th><th>次數</th></tr>'''+counts+'''</table>
-      <h2>最近100筆事件、車況與心跳</h2>
-      <p>車況快照：預設20秒取樣當下最新有效資料，非平均值。轉譯器心跳：預設300秒記錄運作狀態。
-      兩者不是警報；時間欄對週期資料表示取樣時間。離線資料可能補傳，收到心跳不等於現在在線。
-      部分 CAN 有效不必然故障，須依實際安裝的鏡頭判斷。淘汰／保存錯誤為設備累計計數。</p>
+      <h2>最近100筆警報與設備心跳</h2>
+      <p>心跳只顯示取樣前1.5秒內是否收到任一指定車輛 CAN ID。
+      離線資料可能補傳，收到心跳不等於現在在線。</p>
       <table><tr><th>MAC</th><th>代碼</th><th>資料說明</th><th>開始／取樣時間</th>
-      <th>次數或時間</th><th>狀態</th><th>km/h</th><th>跟車秒數</th><th>CAN 資料</th>
-      <th>主機狀態／心跳詳情</th><th>版本</th><th>ID</th></tr>'''+
+      <th>次數或時間</th><th>狀態</th><th>km/h</th><th>跟車秒數</th>
+      <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.1；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.1.2；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION

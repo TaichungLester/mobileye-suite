@@ -1,4 +1,13 @@
-# Mobileye Wi-Fi 轉譯器 - 初版 0.1.3
+# Mobileye Wi-Fi 轉譯器 - 初版 0.1.4
+
+## 0.1.4 簡化版（優先於下方舊版說明）
+
+- 不再產生 VEHICLE_STATE；設定頁移除一般狀態週期。state_interval_sec 僅保留設定相容性，不再生效。
+- 保留所有警報與事件當下車速／跟車資訊；保留 DEVICE_STATUS 心跳（預設300秒）。
+- Cubi 接收器0.1.2隱藏歷史 VEHICLE_STATE；警報不顯示 CAN ID 有效清單與診斷詳情。
+- 心跳只顯示「有收到車輛 CAN／未收到車輛 CAN」，由 can_valid_mask 是否非零判斷：最近1.5秒有收到任一指定ID，不代表車上所有CAN資料都有效。
+- 原始 JSON 診斷欄位保留。離線舊車況可能尚有待送記錄，為保留資料不清除 Flash；後台可忽略。
+- 只更新程式分區；保留配網、後台URL、設定與日誌，不改兩站數量。
 
 專案：`D:\esp\mobileye_wifi`。獨立於原 SPP 專案 `D:\esp\mobileye_interpreter`，未修改原韌體。
 目標板：Waveshare ESP32-S3-RS485-CAN，16MB Flash / 8MB PSRAM；不是 ESP32-WROOM-32。

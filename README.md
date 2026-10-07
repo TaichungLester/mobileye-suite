@@ -21,8 +21,8 @@ with an Android BLE receiver application.
 
 ## Repository layout
 
-- `work/mobileye_wifi`: independent Wi-Fi/HTTPS interpreter 0.1.3 for Waveshare ESP32-S3-RS485-CAN (ESP-IDF 5.3); not the BLE logger below.
-- `work/mobileye_server`: Cubi Python test receiver 0.1.1, with local-only dashboard and SQLite storage.
+- `work/mobileye_wifi`: independent Wi-Fi/HTTPS interpreter 0.1.4 for Waveshare ESP32-S3-RS485-CAN (ESP-IDF 5.3); not the BLE logger below.
+- `work/mobileye_server`: Cubi Python test receiver 0.1.2, with local-only dashboard and SQLite storage.
 - `firmware/esp32s3`: current ESP-IDF firmware.
 - `android/MobileyeDataReceiver`: current Android BLE receiver.
 - `docs/Mobileye_Interpreter_使用說明.md`: installation and operating guide.

@@ -27,7 +27,6 @@ void app_main(void) {
  ESP_ERROR_CHECK(twai_driver_install(&g,&t,&f));ESP_ERROR_CHECK(twai_start());
  ESP_LOGI("mobileye","Waveshare CAN 500K TX=15 RX=16; MAC=%s",network_mac());
  uint64_t flush_due=clock_mono_ms()+c.upload_interval_sec*1000ULL;
- uint64_t state_due=clock_mono_ms()+c.state_interval_sec*1000ULL;
  uint64_t heartbeat_due=clock_mono_ms()+c.heartbeat_interval_sec*1000ULL;
  uint32_t version=c.version;
  for(;;) {
@@ -36,10 +35,9 @@ void app_main(void) {
   uint64_t now=clock_mono_ms();int64_t epoch=clock_epoch_ms();engine_tick(&engine,now,epoch);
   c=config_get();if(c.version!=version) {
    engine.config=config_engine(&c);version=c.version;
-   flush_due=now+c.upload_interval_sec*1000ULL;state_due=now+c.state_interval_sec*1000ULL;heartbeat_due=now+c.heartbeat_interval_sec*1000ULL;
+   flush_due=now+c.upload_interval_sec*1000ULL;heartbeat_due=now+c.heartbeat_interval_sec*1000ULL;
   }
   if(now>=flush_due) {engine_flush(&engine);flush_due=now+c.upload_interval_sec*1000ULL;}
-  if(now>=state_due) {event_record_t r=engine_state(&engine,EV_STATE,now,epoch);cloud_enqueue(&r,NULL);state_due=now+c.state_interval_sec*1000ULL;}
   if(now>=heartbeat_due) {
    event_record_t r=engine_state(&engine,EV_HEARTBEAT,now,epoch);store_stats_t s=store_stats();
    r.dropped_heartbeat=s.dropped[0];r.dropped_state=s.dropped[1];r.dropped_event=s.dropped[2];r.persistence_errors=s.write_errors+cloud_enqueue_errors();

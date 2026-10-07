@@ -100,11 +100,17 @@ class Tests(unittest.TestCase):
                  firmware_version='<b>0.1.3</b>',persistence_errors=2,dropped_event=3)
         self.assertEqual(self.post(p)[0],200)
         rendered=page(self.store).decode()
-        for text in ('轉譯器心跳／運作狀態','不代表目前在線','CAN 無有效資料',
-                     '主機 CAN 資料過期','保存錯誤：2','淘汰事件記錄：3','<td>—</td>'):
+        for text in ('設備心跳','不等於現在在線','未收到車輛 CAN','<td>—</td>'):
             self.assertIn(text,rendered)
         self.assertNotIn('<td>None</td>',rendered)
         self.assertNotIn('<b>0.1.3</b>',rendered)
-        self.assertIn('&lt;b&gt;0.1.3&lt;/b&gt;',rendered)
+        self.assertNotIn('保存錯誤：2',rendered)
+        self.assertNotIn('五組 CAN 資料有效',rendered)
+        r['version']=2;r['can_valid_mask']=1
+        self.post(p)
+        self.assertIn('有收到車輛 CAN',page(self.store).decode())
+        r['event_id']=MAC+'-0123456789ABCDEF-2';r['code']='VEHICLE_STATE'
+        self.post(p)
+        self.assertNotIn('VEHICLE_STATE',page(self.store).decode())
 
 if __name__=='__main__':unittest.main()

@@ -5,7 +5,7 @@
 <label>AP 名稱<input id="ssid" maxlength="32" autocomplete="off"></label><label>AP 密碼<input id="password" type="password" maxlength="63" autocomplete="new-password"></label>
 <button id="connect">測試連線並保存</button><small>連線成功才保存。測試約40秒；失敗會保留原設定。熱點維持開啟直到重新開機。</small></section>
 <section><h2>傳送設定</h2><label>事件上傳秒數<input id="upload_interval_sec" type="number" min="5" max="3600"></label>
-<label>一般狀態秒數<input id="state_interval_sec" type="number" min="5" max="3600"></label><label>心跳秒數<input id="heartbeat_interval_sec" type="number" min="30" max="3600"></label>
+<label>心跳秒數<input id="heartbeat_interval_sec" type="number" min="30" max="3600"></label>
 <label>跟車門檻（秒）<input id="headway_threshold_sec" type="number" min="0.1" max="9.9" step="0.1"></label>
 <label><input id="upload_enabled" type="checkbox" style="width:auto">啟用上傳（測試時可關閉）</label>
 <button id="save">保存傳送設定</button></section>
@@ -15,7 +15,7 @@
 <small>兩站都須填完整 HTTPS 接收網址，最多191 bytes。Cubi 須包含 /ingest/密鑰；請勿分享完整網址截圖。主站可回傳遠端參數，副站回傳參數會忽略。保存後待送資料會使用新網址；此處不會測試網址是否能收到資料。</small>
 <button id="save_urls" disabled>保存後台網址</button></section><p id="message" role="status"></p>
 <script>
-let token='';const $=id=>document.getElementById(id);const fields=['upload_interval_sec','state_interval_sec','heartbeat_interval_sec','headway_threshold_sec'];const urlFields=['primary_url','secondary_url'];
+let token='';const $=id=>document.getElementById(id);const fields=['upload_interval_sec','heartbeat_interval_sec','headway_threshold_sec'];const urlFields=['primary_url','secondary_url'];
 async function call(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(body)}:{});if(!r.ok)throw Error(await r.text());return r.json();}
 async function load(){const c=await call('/api/config');token=c.setup_token;$('status').textContent=`裝置 ${c.mac}｜Wi-Fi ${c.connected?'已連線':'未連線'}｜待送 ${c.pending_primary}/${c.pending_secondary}｜校時 ${c.time_valid?'完成':'未完成'}｜設定測試 ${c.wifi_test_result}`;return c;}
 load().then(c=>{$('ssid').value=c.ssid;fields.forEach(f=>$(f).value=c[f]);urlFields.forEach(f=>$(f).value=c[f]);$('upload_enabled').checked=c.upload_enabled;$('save_urls').disabled=false;}).catch(e=>$('message').textContent=e.message);
