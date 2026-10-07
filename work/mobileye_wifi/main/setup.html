@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADAS 轉譯器設定</title><style>body{font:16px system-ui;max-width:640px;margin:32px auto;padding:16px;background:#f5f7fa;color:#142638}section{background:white;padding:20px;border-radius:12px;margin-bottom:18px}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:10px;box-sizing:border-box;width:100%}button{background:#15578a;color:white;border:0;border-radius:6px;margin:8px 0}small{color:#566}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<h1>ADAS 轉譯器設定</h1><p id="status">讀取中…</p>
+<section><h2>車上 Wi-Fi</h2><button id="scan">搜尋 Wi-Fi</button><select id="networks"><option>請先搜尋</option></select>
+<label>AP 名稱<input id="ssid" maxlength="32" autocomplete="off"></label><label>AP 密碼<input id="password" type="password" maxlength="63" autocomplete="new-password"></label>
+<button id="connect">測試連線並保存</button><small>連線成功才保存。測試約40秒；失敗會保留原設定。熱點維持開啟直到重新開機。</small></section>
+<section><h2>傳送設定</h2><label>事件上傳秒數<input id="upload_interval_sec" type="number" min="5" max="3600"></label>
+<label>一般狀態秒數<input id="state_interval_sec" type="number" min="5" max="3600"></label><label>心跳秒數<input id="heartbeat_interval_sec" type="number" min="30" max="3600"></label>
+<label>跟車門檻（秒）<input id="headway_threshold_sec" type="number" min="0.1" max="9.9" step="0.1"></label>
+<label><input id="upload_enabled" type="checkbox" style="width:auto">啟用上傳（測試時可關閉）</label>
+<button id="save">保存傳送設定</button></section>
+<section><h2>後台網址</h2>
+<label>主站網址（primary_url）<input id="primary_url" type="url" maxlength="191" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://..."></label>
+<label>副站網址（secondary_url）<input id="secondary_url" type="url" maxlength="191" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://..."></label>
+<small>兩站都須填完整 HTTPS 接收網址，最多191 bytes。Cubi 須包含 /ingest/密鑰；請勿分享完整網址截圖。主站可回傳遠端參數，副站回傳參數會忽略。保存後待送資料會使用新網址；此處不會測試網址是否能收到資料。</small>
+<button id="save_urls" disabled>保存後台網址</button></section><p id="message" role="status"></p>
+<script>
+let token='';const $=id=>document.getElementById(id);const fields=['upload_interval_sec','state_interval_sec','heartbeat_interval_sec','headway_threshold_sec'];const urlFields=['primary_url','secondary_url'];
+async function call(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(body)}:{});if(!r.ok)throw Error(await r.text());return r.json();}
+async function load(){const c=await call('/api/config');token=c.setup_token;$('status').textContent=`裝置 ${c.mac}｜Wi-Fi ${c.connected?'已連線':'未連線'}｜待送 ${c.pending_primary}/${c.pending_secondary}｜校時 ${c.time_valid?'完成':'未完成'}｜設定測試 ${c.wifi_test_result}`;return c;}
+load().then(c=>{$('ssid').value=c.ssid;fields.forEach(f=>$(f).value=c[f]);urlFields.forEach(f=>$(f).value=c[f]);$('upload_enabled').checked=c.upload_enabled;$('save_urls').disabled=false;}).catch(e=>$('message').textContent=e.message);
+$('scan').onclick=async()=>{try{const list=await call('/api/scan');$('networks').replaceChildren();list.forEach(a=>{const o=document.createElement('option');o.value=a.ssid;o.textContent=`${a.ssid} (${a.rssi} dBm)`;$('networks').append(o);});if(list.length)$('ssid').value=list[0].ssid;}catch(e){$('message').textContent=e.message;}};
+$('networks').onchange=()=>$('ssid').value=$('networks').value;
+$('connect').onclick=async()=>{try{await call('/api/wifi',{ssid:$('ssid').value,password:$('password').value});$('password').value='';$('message').textContent='測試中，請查看上方連線狀態。';}catch(e){$('message').textContent=e.message;}};
+$('save').onclick=async()=>{try{const c={upload_enabled:$('upload_enabled').checked};fields.forEach(f=>c[f]=Number($(f).value));await call('/api/config',c);$('message').textContent='傳送設定已保存';}catch(e){$('message').textContent=e.message;}};
+$('save_urls').onclick=async()=>{const button=$('save_urls');try{const c={};for(const f of urlFields){const value=$(f).value.trim();let u;try{u=new URL(value);}catch{throw Error('請填寫完整 HTTPS 接收網址');}if(!value.startsWith('https://')||/\s/.test(value)||u.protocol!=='https:'||!u.hostname||u.username||u.password||u.hash||new TextEncoder().encode(value).length>191)throw Error('網址須為 HTTPS、最多191 bytes，不可含空白、帳密或 #片段');c[f]=value;}button.disabled=true;const saved=await call('/api/config',c);urlFields.forEach(f=>$(f).value=saved[f]);$('message').textContent='後台網址已保存；未測試上傳結果，請另外確認收件。';}catch(e){$('message').textContent=e.message;}finally{button.disabled=false;}};
+setInterval(()=>load().catch(()=>{}),3000);
+</script></html>

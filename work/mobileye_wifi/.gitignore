@@ -1,0 +1,12 @@
+/build/
+/sdkconfig.old
+/tests/*.exe
+/tests/*.obj
+/tests/*.pdb
+/tests/*.ilk
+/tests/*.lib
+/tests/*.exp
+/tools/*_journal.bin
+/tools/waveshare_schematic.pdf
+/tools/waveshare_schematic.png
+/tools/waveshare_led_detail.png

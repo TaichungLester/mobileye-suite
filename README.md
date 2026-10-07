@@ -21,6 +21,8 @@ with an Android BLE receiver application.
 
 ## Repository layout
 
+- `work/mobileye_wifi`: independent Wi-Fi/HTTPS interpreter 0.1.3 for Waveshare ESP32-S3-RS485-CAN (ESP-IDF 5.3); not the BLE logger below.
+- `work/mobileye_server`: Cubi Python test receiver 0.1.1, with local-only dashboard and SQLite storage.
 - `firmware/esp32s3`: current ESP-IDF firmware.
 - `android/MobileyeDataReceiver`: current Android BLE receiver.
 - `docs/Mobileye_Interpreter_使用說明.md`: installation and operating guide.
@@ -29,6 +31,20 @@ with an Android BLE receiver application.
 
 Vendor Mobileye manuals, AT35 source spreadsheets, vehicle data, build caches,
 local SDK paths, and credentials are intentionally not included.
+
+## Wi-Fi deployment
+
+The Wi-Fi project is separate from the existing BLE/Android implementation. See
+[Wi-Fi documentation](work/mobileye_wifi/README.md) and
+[Cubi receiver documentation](work/mobileye_server/README.md).
+
+Confirmed deployment uses exactly two destinations: primary Douli
+`https://www.matificial.com/Api_Adas_ScheTime.aspx`, secondary Cubi
+`https://lestercubi.tailbd3f34.ts.net/ingest/<private-key>`.
+CSBus is not used for this deployment. Set both URLs on the device setup page;
+the source defaults still retain the earlier CSBus/Matificial test pair.
+Never commit the actual Cubi key, Wi-Fi credentials, receiver data directory,
+or device Flash dumps. This repository update does not change device settings.
 
 ## Firmware build
 

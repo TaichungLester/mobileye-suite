@@ -1,0 +1,110 @@
+import copy
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from server import Server, Store, page, can_status, fault_status, record_description
+
+MAC='28:84:85:56:8A:EC'
+TOKEN='a'*64
+
+def sample():
+    return {'schema_version':'adas.v1','mac':MAC,'message_type':'batch','config_version':1,
+      'sent_time_ms':None,'data':[{'event_id':MAC+'-0123456789ABCDEF-1','version':1,
+      'code':'FCW','measurement_type':'count','count':1,'time_valid':False,
+      'time_source':'server_received_time','start_time_ms':None,'last_seen_time_ms':None,
+      'end_time_ms':None,'ongoing':False,'end_reason':'cleared','speed_kph':40,
+      'headway_sec':None,'headway_valid':False}]}
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.store=Store(Path(self.tmp.name)/'adas.sqlite3')
+        self.server=Server(('127.0.0.1',0),self.store,'ingest',{'token':TOKEN,'allowed_macs':[MAC]})
+        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
+        self.base='http://127.0.0.1:'+str(self.server.server_port)
+
+    def tearDown(self):
+        self.server.shutdown();self.server.server_close();self.thread.join();self.tmp.cleanup()
+
+    def post(self,payload,path=None):
+        raw=json.dumps(payload).encode()
+        req=Request(self.base+(path or '/ingest/'+TOKEN),data=raw,headers={'Content-Type':'application/json'})
+        try:
+            with urlopen(req,timeout=5) as r:return r.status,json.load(r)
+        except HTTPError as e:return e.code,json.load(e)
+
+    def test_save_dedup_and_version(self):
+        p=sample();self.assertEqual(self.post(p)[0],200)
+        first=self.store.dashboard()['events'][0]['first_received_ms']
+        self.post(p);p['data'][0]['version']=3;self.post(p)
+        p['data'][0]['version']=2;self.post(p)
+        s=self.store.dashboard()
+        self.assertEqual(len(s['events']),1)
+        self.assertEqual(s['events'][0]['version'],3)
+        self.assertEqual(s['events'][0]['first_received_ms'],first)
+        self.assertEqual(s['counts'][0]['count'],1)
+        self.assertEqual(s['devices'][0]['batches'],4)
+        self.assertEqual(self.store.latest_receipt()['record_count'],1)
+
+    def test_atomic_bad_batch(self):
+        p=sample();bad=copy.deepcopy(p['data'][0]);bad['count']=2;p['data'].append(bad)
+        self.assertEqual(self.post(p)[0],400)
+        self.assertEqual(self.store.dashboard()['devices'],[])
+
+    def test_secret_mac_schema(self):
+        self.assertEqual(self.post(sample(),'/ingest/wrong')[0],403)
+        p=sample();p['mac']='AA:BB:CC:DD:EE:FF';self.assertEqual(self.post(p)[0],400)
+        p=sample();p['schema_version']='bad';self.assertEqual(self.post(p)[0],400)
+
+    def test_no_public_dashboard(self):
+        with self.assertRaises(HTTPError) as e:urlopen(self.base+'/',timeout=5)
+        self.assertEqual(e.exception.code,404)
+        with self.assertRaises(HTTPError):urlopen(self.base+'/latest.json',timeout=5)
+
+    def test_poll(self):
+        p=sample();p['message_type']='config_poll';p['data']=[]
+        self.assertEqual(self.post(p),(200,{'ok':True,'receipt_id':1,'received':0}))
+
+    def test_duration_and_html_escape(self):
+        p=sample();r=p['data'][0];r['code']='PDZ_FRONT';r['measurement_type']='duration';r.pop('count')
+        r['duration_sec']=2.5;r['active_duration_sec']=2.3;r['speed_kph']='<script>alert(1)</script>'
+        self.assertEqual(self.post(p)[0],200)
+        rendered=page(self.store).decode()
+        self.assertNotIn('<script>',rendered)
+        self.assertIn('&lt;script&gt;',rendered)
+        self.assertIn('2.5 秒',rendered)
+
+    def test_reopen_storage(self):
+        self.post(sample());reopened=Store(self.store.path)
+        self.assertEqual(reopened.dashboard()['counts'][0]['count'],1)
+
+    def test_status_descriptions(self):
+        self.assertIn('未知', can_status({}))
+        self.assertIn('無有效', can_status({'can_valid_mask':0}))
+        self.assertIn('五組', can_status({'can_valid_mask':31}))
+        self.assertIn('部分', can_status({'can_valid_mask':3}))
+        self.assertEqual(fault_status({'fault_bits':9}), '維護／error')
+        self.assertEqual(fault_status({'fault_bits':16}), '主機 CAN 資料過期')
+        self.assertIn('未回報', fault_status({'fault_bits':0}))
+        self.assertEqual(record_description({'code':'VEHICLE_STATE'})[0], '車況快照')
+
+    def test_periodic_dashboard(self):
+        p=sample();r=p['data'][0]
+        for key in ('measurement_type','count','ongoing','end_reason','end_time_ms'):
+            r.pop(key)
+        r.update(code='DEVICE_STATUS',speed_kph=None,can_valid_mask=0,fault_bits=16,
+                 firmware_version='<b>0.1.3</b>',persistence_errors=2,dropped_event=3)
+        self.assertEqual(self.post(p)[0],200)
+        rendered=page(self.store).decode()
+        for text in ('轉譯器心跳／運作狀態','不代表目前在線','CAN 無有效資料',
+                     '主機 CAN 資料過期','保存錯誤：2','淘汰事件記錄：3','<td>—</td>'):
+            self.assertIn(text,rendered)
+        self.assertNotIn('<td>None</td>',rendered)
+        self.assertNotIn('<b>0.1.3</b>',rendered)
+        self.assertIn('&lt;b&gt;0.1.3&lt;/b&gt;',rendered)
+
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,130 @@
+# Mobileye Wi-Fi 轉譯器 - 初版 0.1.3
+
+專案：`D:\esp\mobileye_wifi`。獨立於原 SPP 專案 `D:\esp\mobileye_interpreter`，未修改原韌體。
+目標板：Waveshare ESP32-S3-RS485-CAN，16MB Flash / 8MB PSRAM；不是 ESP32-WROOM-32。
+
+## 已實作
+
+- CAN 500 kbit/s、Standard 11-bit、DLC 8，接收 0x700 / 0x760 / 0x610 / 0x620 / 0x630。
+- MOIS 預設 0x630，依使用者確認使用 Shield 相同 payload。左右鏡頭為 0x610 / 0x620。
+- 原始 CAN 持續讀取，事件持續時間不是每 20 秒才取樣。
+- Wi-Fi 配網 AP `ADAS_<STA MAC 後六碼>`，連上車內 AP 後以 HTTPS POST JSON 到雙後台。
+- 預設 20 秒上傳窗口、20 秒車況記錄、300 秒心跳、300 秒設定輪詢。
+- 雙站獨立 ACK、重送、72 小時保留上限、8MiB Flash 日誌。
+- 初次配網網頁、連線測試成功才保存、NVS 設定、NTP / 板載 RTC 校時。
+- 僅主站可回傳遠端設定；協議草案見 [API_SPEC.md](API_SPEC.md)。
+
+## 硬體
+
+| 功能 | 此板連線 |
+|---|---|
+| 板載 CAN TX / RX | GPIO15 / GPIO16，已內接收發器，不要沿用舊模組 GPIO4 / GPIO5 |
+| Mobileye / 模擬器 | CANH -> 板 CANH、CANL -> 板 CANL；依系統接參考地 |
+| RTC PCF85063 | SDA GPIO39、SCL GPIO38，I2C 0x51 |
+| BOOT | GPIO0；運行中長按三秒打開設定 AP |
+| 供電 | 依該板原廠規格；USB 燒錄測試時避免外部電源回灌 |
+
+韌體採 TWAI NORMAL 模式，會對有效 CAN frame ACK，但不主動發 CAN 資料。
+終端電阻須依總線端點配置；不要在車上既有終端之外盲目加電阻。
+本次 EyeCAN + Waveshare 台架配置：使用者確認模組 CAN 終端 jumper 應設為 **120Ω**。此為 jumper 設定，不代表整組 CANH/CANL 實測電阻；「0」也不能解讀成短接 CANH/CANL。2026-10-07 重試已確認 CAN 警報接收與雙站上傳，詳見 `BACKEND_TEST_2026-10-07.md`。實車是否啟用此 120Ω，仍須依現有總線終端配置判斷，不直接沿用台架設定。
+ESP32-S3 僅支援 2.4GHz Wi-Fi，此專案不使用 SPP/BLE/RS485。
+
+## 燒錄與第一次設定
+
+在 ESP-IDF 5.3 PowerShell：
+
+```powershell
+cd D:\esp\mobileye_wifi
+idf.py build
+idf.py -p COM9 flash monitor
+```
+
+COM9 只是範例，請確認新板實際 COM 埠。本專案已設定 esp32s3，不要燒到 WROOM-32。
+不要直接執行 erase-flash：會刪除配網、設定及離線事件。
+
+1. 用手機/電腦連 `ADAS_XXXXXX`，初版設定 AP 密碼 `adas123456`。
+2. 開啟 `http://192.168.4.1`，掃描/選擇車內 2.4GHz AP，輸入密碼。
+3. 等待最多約 40 秒連線测试；成功才保存。失敗保留舊設定。
+4. 網頁可設定上傳/車況/心跳間隔、跟車門檻及暫停上傳。
+5. 配網後重開機只開 STA；需要重新設定時，運行中長按 BOOT 三秒。
+6. 0.1.3起頁面下方新增「後台網址」，可修改primary_url與secondary_url後按「保存後台網址」。兩站均須為完整HTTPS網址，最多191 bytes；Cubi包含/ingest/密鑰，不分享完整網址截圖。
+7. 網址保存按鈕只修改兩站網址，不改Wi-Fi或傳送週期，也不試送。仍待送的資料會依原站點ACK狀態送往新址；原站點已確認的舊資料不自動補給新站。改網址屬本地設定，後台遠端不可修改。
+
+初版 AP 開啟後保持到下次重開機。設定接口只允許從裝置 AP 介面存取；寫入須帶當次 token。
+正式交付前應改為每機唯一 AP 密碼，不能把目前共用測試密碼視為正式安全設計。
+
+## 事件規則
+
+- 0.1.2 起 FCW、UFCW、PCW（含主機/左/右/MOIS）、LDW_LEFT/RIGHT 為次數型，每個獨立 event_id 輸出 `measurement_type=count` / `count=1`，不再輸出 duration_sec / active_duration_sec。每個方向分別計數。
+- 同一 event_id 的 ongoing / 結束 / 重送 / 版本更新不是新增次數；後台以獨立事件ID計數，不能直接累加所有收到的 count。
+- HEADWAY_LOW、PDZ_LEFT/RIGHT/FRONT 保留持續時間；HMW / DEVICE_FAULT 尚未指定改次數，維持原持續時間格式。
+- 一般事件最後一次警報到下一次警報間隔 <= 3000ms 合併；超過才新建事件。
+- PDZ 左/右/MOIS 分別計算，間隔 <= 500ms 合併，超過就分開。
+- 同一事件反覆發生更新同一 `event_id` / 遞增 `version`；結束後保留最終版本。不同事件不互相覆蓋。
+- 持續型 `duration_sec` = 最後警報時間 - 首次警報時間，包含容許的短暫間隔。
+- 持續型 `active_duration_sec` = 相鄰收到的有效持續警報之間隔累加，排除短暫解除段。它是 CAN 取樣估計，不是攝影機内部精確時間。
+- 20 秒内開始又結束的事件仍保留；持續事件每上傳窗口保存最新版本。
+- CAN 來源超過 1500ms 無資料，仍未結束的事件以 `data_lost` 結束，不延長其持續時間。PDZ 可能先達到 500ms 合併逾時而結束。
+- 重新上電不合併跨開機事件，已保存的 ongoing 記錄以 `reboot` 結束。
+- 跟車過近 `HEADWAY_LOW`：Mobileye `headway_valid` 有效，且跟車秒數 < 門檻。預設 1.4 秒，可調 0.1 秒精度；不另設最低車速。
+- 同一段跟車過近的門檻固定，設定修改從下一段生效。Mobileye headway 失效則結束該段。
+- 未校時事件始終 `time_valid=false` / 時間 null，後台用接收時間；持续時間仍來自單調時鐘。後台收到多次版本須保存第一次接收時間，不能每次重送重設開始時間。
+
+## 三天保存的實際限制
+
+8MiB / 每物理槽 256 bytes = **32768 槽**。新版本需追加寫入，舊版才淘汰，因此不是保證可存 32768 段事件。
+保留策略為最長 72 小時；容量滿時按扇區淘汰：已確認/過期資料優先，再心跳、車況、已結束事件。
+當前持續事件保護不淘汰；淘汰以 16 槽扇區為單位，可能一併淘汰該扇區的其他資料。
+任一後台未確認的被淘汰資料計入 dropped 計數，心跳回報。
+
+預設三天約有 12960 筆車況 + 864 筆心跳，剩餘容量供警報歷史與更新周轉。
+必須以實車事件率驗證能否完整保留三天；高事件率或高頻遠端設定可能提早滿容量。
+未校時且無有效 RTC 時無法得知斷電多久，72 小時清除會依已累計運行時間估計；NTP/RTC 有效後使用實際時間。
+短警報在結束時排隊落盤；持續事件每窗口落盤。突然斷電可能遺失還在 RAM/寫入佇列中的最新資料，最長窗口約 20 秒，不是零遺失設計。
+
+## 驗證狀態
+
+- ESP-IDF 5.3.1 / ESP32-S3 編譯通過。
+- 主機 C 事件測試通過：MOIS、左右獨立、500/501ms、3000/3001ms、門檻變更、CAN 中斷、未校時、速度有效性。
+- 主機 NOR Flash 模擬測試通過：雙站 ACK、舊 ACK 不影響新版本、兩個斷電寫入階段復原、重啟結束事件、滿容量優先級、72 小時到期、CRC 損壞。
+- 設定測試通過：版本判斷、範圍/精度、遠端禁止項目、保存失敗保留舊值、配網保存及不回傳密碼。
+- 設定頁 AP 存取修正：HTTP server 為 IPv6 dual-stack，IPv4 連線會以 mapped IPv6 回報；原 IPv4-only 判斷導致錯誤 403。已支援兩種格式，保留拒絕車內 LAN 存取的限制；IPv4 / mapped IPv6 / 非 AP 拒絕測試通過。
+- 2026-10-07 已燒錄 Waveshare 實板：COM6、MAC `28:84:85:56:8A:EC`，Flash 16MB / PSRAM 8MB。韌體校驗、PSRAM 自測、32768 槽日誌初始化、AP `ADAS_568AEC`、DHCP 與 CAN 驅動啟動通過。
+- 配網完成後，已確認實板 HTTPS 憑證驗證通過；兩個正式後台各連續兩批 HTTP200，相隔約20秒。詳見 `BACKEND_TEST_2026-10-07.md`。
+- EyeCAN 台架：已從 Flash 日誌 CRC 驗證 FCW、HEADWAY_LOW、左/右/MOIS PDZ 的來源、持續時間、40km/h 與雙站 ACK。詳見 `BACKEND_TEST_2026-10-07.md`。
+- **後台入庫/顯示/去重、精確間隔邊界的實板測試及完整實車流程仍待驗證。** HTTP200 不代表這些項目已完成驗收。
+
+## 原 RS485 綠燈改作 Wi-Fi 上傳燈（0.1.1）
+
+- HTTP 傳送期間綠燈亮；HTTP200 後短閃兩次；失敗短閃三次，等待期間熄滅。
+- 每個後台各自有一組燈號，設定輪詢也是一次 HTTP 傳送。
+- GPIO17（TXD1）控制 LED2 綠燈，低電位亮；GPIO21 固定低，禁止 RS485 驅動器發送。
+- GPIO18（RXD1）由隔離晶片輸出，不作為 LED 輸出控制；藍燈保留硬體接收用途。此版本不支援 RS485 通信。
+- 綠燈的成功定義仍是 HTTP200，不等於資料已入庫。
+- 已實板燒錄0.1.1，重新自動連Wi-Fi並雙站HTTP200；使用者確認看得到綠燈亮／閃。
+- 依 [Waveshare 原廠原理圖](https://files.waveshare.com/wiki/ESP32-S3-RS485-CAN/ESP32-S3-RS485-CAN-Schematic.pdf) LED2/R21/R26/U9/U7 確認，不需外加 LED 或改線。
+
+尚未實作 OTA 下載（分區只預留）、加密 Flash/NVS、安全開機、每機獨立配網密碼、遠端變更後台 URL/車內 Wi-Fi。
+HTTPS 不繞過憑證驗證；若首次 NTP 不通且 RTC 未校時，可能暫時無法完成 HTTPS，事件仍保存。
+
+## 主機測試
+
+在 Visual Studio x64 Native Tools Command Prompt：
+
+```bat
+cd /d D:\esp\mobileye_wifi\tests
+cl /nologo /std:c11 /W4 test_engine.c ..\main\event_engine.c /Fe:test_engine.exe
+test_engine.exe
+cl /nologo /std:c11 /W4 /I stubs test_store.c /Fe:test_store.exe
+test_store.exe
+cl /nologo /std:c11 /W3 /I stubs /I C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON test_config.c C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON\cJSON.c /Fe:test_config.exe
+test_config.exe
+cl /nologo /std:c11 /W4 test_ap_access.c /Fe:test_ap_access.exe
+test_ap_access.exe
+cl /nologo /std:c11 /W4 /I stubs test_led.c /Fe:test_led.exe
+test_led.exe
+cl /nologo /std:c11 /W4 /I C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON test_metrics.c C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON\cJSON.c /Fe:test_metrics.exe
+test_metrics.exe
+```
+
+後續上板先將後台換成測試 HTTPS 服務，模擬 200 / 500 / 斷網 / 單站失敗，確認相同事件雙站資料及去重正確，再接正式網址。

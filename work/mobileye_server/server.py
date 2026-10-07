@@ -1,0 +1,354 @@
+"""Small ADAS bench server for Python 3.10+, no external dependencies.
+
+Only the ingestion port should be published by an HTTPS tunnel. The dashboard
+is a separate loopback service. This is a test receiver, not a production stack.
+"""
+import argparse
+import contextlib
+import datetime as dt
+import hashlib
+import hmac
+import html
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+import re
+import secrets
+import sqlite3
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+VERSION = '0.1.1'
+MAX_BYTES = 256 * 1024
+MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
+COUNT_CODES = {'FCW', 'UFCW', 'LDW_LEFT', 'LDW_RIGHT', 'PCW',
+               'PCW_LEFT', 'PCW_RIGHT', 'PCW_FRONT'}
+DURATION_CODES = {'HMW', 'HEADWAY_LOW', 'PDZ_LEFT', 'PDZ_RIGHT', 'PDZ_FRONT', 'DEVICE_FAULT'}
+CODES = COUNT_CODES | DURATION_CODES | {'VEHICLE_STATE', 'DEVICE_STATUS'}
+
+def now_ms():
+    return int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+
+def display_time(value):
+    if value is None:
+        return '未校時'
+    try:
+        zone = dt.timezone(dt.timedelta(hours=8))
+        return dt.datetime.fromtimestamp(value / 1000, zone).strftime('%Y-%m-%d %H:%M:%S')
+    except (ValueError, OverflowError, TypeError, OSError):
+        return '時間無效'
+
+def integer(value, minimum=0):
+    return type(value) is int and value >= minimum
+
+def validate(payload, allowed):
+    if not isinstance(payload, dict) or payload.get('schema_version') != 'adas.v1':
+        raise ValueError('schema_version must be adas.v1')
+    mac = payload.get('mac')
+    if not isinstance(mac, str) or not MAC_RE.fullmatch(mac) or mac not in allowed:
+        raise ValueError('MAC not allowed')
+    kind, records = payload.get('message_type'), payload.get('data')
+    if kind not in ('batch', 'config_poll') or not isinstance(records, list) or len(records) > 16:
+        raise ValueError('invalid message_type or batch size')
+    if kind == 'config_poll' and records:
+        raise ValueError('config_poll must have empty data')
+    if not integer(payload.get('config_version'), 1):
+        raise ValueError('invalid config_version')
+    for r in records:
+        if not isinstance(r, dict):
+            raise ValueError('record must be an object')
+        ident = r.get('event_id')
+        if (not isinstance(ident, str) or len(ident) > 120 or
+                not ident.startswith(mac + '-') or not re.fullmatch(r'[A-Z0-9:-]+', ident)):
+            raise ValueError('invalid event_id')
+        if not integer(r.get('version'), 1) or r.get('code') not in CODES:
+            raise ValueError('invalid event version or code')
+        if type(r.get('time_valid')) is not bool:
+            raise ValueError('time_valid must be boolean')
+        for key in ('start_time_ms', 'last_seen_time_ms', 'end_time_ms'):
+            v = r.get(key)
+            if v is not None and not integer(v):
+                raise ValueError('invalid timestamp')
+        if r['code'] in COUNT_CODES:
+            if r.get('measurement_type') != 'count' or type(r.get('count')) is not int or r['count'] != 1:
+                raise ValueError('count event must have count=1')
+            if 'duration_sec' in r or 'active_duration_sec' in r:
+                raise ValueError('count event must omit duration')
+        if r['code'] in DURATION_CODES:
+            if r.get('measurement_type') != 'duration':
+                raise ValueError('invalid measurement_type')
+            for key in ('duration_sec', 'active_duration_sec'):
+                v = r.get(key)
+                if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+                    raise ValueError('invalid duration')
+    return mac, kind, records
+
+class Store:
+    def __init__(self, path):
+        self.path = str(path)
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with self.connection() as c:
+            c.execute('PRAGMA journal_mode=WAL')
+            c.executescript('''
+              CREATE TABLE IF NOT EXISTS receipts (
+                id INTEGER PRIMARY KEY, received_ms INTEGER NOT NULL,
+                mac TEXT NOT NULL, kind TEXT NOT NULL, record_count INTEGER NOT NULL,
+                payload TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS events (
+                mac TEXT NOT NULL, event_id TEXT NOT NULL, version INTEGER NOT NULL,
+                code TEXT NOT NULL, first_received_ms INTEGER NOT NULL,
+                updated_ms INTEGER NOT NULL, body TEXT NOT NULL,
+                PRIMARY KEY(mac,event_id));
+              CREATE INDEX IF NOT EXISTS receipt_mac_time ON receipts(mac,received_ms);
+            ''')
+
+    @contextlib.contextmanager
+    def connection(self):
+        c = sqlite3.connect(self.path, timeout=10)
+        c.row_factory = sqlite3.Row
+        c.execute('PRAGMA synchronous=FULL')
+        try:
+            with c:
+                yield c
+        finally:
+            c.close()
+
+    def receive(self, payload, raw, allowed):
+        mac, kind, records = validate(payload, allowed)
+        received = now_ms()
+        with self.connection() as c:
+            result = c.execute('INSERT INTO receipts(received_ms,mac,kind,record_count,payload) VALUES(?,?,?,?,?)',
+                               (received, mac, kind, len(records), raw))
+            ident = result.lastrowid
+            for r in records:
+                c.execute('''INSERT INTO events VALUES(?,?,?,?,?,?,?)
+                  ON CONFLICT(mac,event_id) DO UPDATE SET version=excluded.version,
+                  code=excluded.code,updated_ms=excluded.updated_ms,body=excluded.body
+                  WHERE excluded.version > events.version''',
+                  (mac, r['event_id'], r['version'], r['code'], received, received,
+                   json.dumps(r, ensure_ascii=False, allow_nan=False)))
+        # The transaction has committed before the caller returns HTTP 200.
+        return {'ok': True, 'receipt_id': ident, 'received': len(records)}
+
+    def dashboard(self):
+        with self.connection() as c:
+            devices = [dict(r) for r in c.execute('''SELECT mac,MAX(received_ms) last_ms,
+                COUNT(*) batches,SUM(record_count) records FROM receipts GROUP BY mac''')]
+            events = [dict(r) for r in c.execute('SELECT * FROM events ORDER BY updated_ms DESC,event_id LIMIT 100')]
+            counts = [dict(r) for r in c.execute('''SELECT mac,code,COUNT(*) count FROM events
+                WHERE code IN ('FCW','UFCW','LDW_LEFT','LDW_RIGHT','PCW',
+                'PCW_LEFT','PCW_RIGHT','PCW_FRONT') GROUP BY mac,code''')]
+        return {'devices': devices, 'counts': counts, 'events': events}
+
+    def latest_receipt(self):
+        with self.connection() as c:
+            r = c.execute('SELECT * FROM receipts ORDER BY id DESC LIMIT 1').fetchone()
+            return dict(r) if r else None
+
+def can_status(body):
+    mask = body.get('can_valid_mask')
+    if type(mask) is not int or not 0 <= mask <= 31:
+        return 'CAN 狀態未知'
+    if mask == 0:
+        return 'CAN 無有效資料（最近1.5秒）'
+    ids = ('700', '760', '610', '620', '630')
+    valid = '/'.join('0x'+ident for i, ident in enumerate(ids) if mask & (1 << i))
+    return ('五組 CAN 資料有效' if mask == 31 else '部分 CAN 資料有效') + '：' + valid
+
+def fault_status(body):
+    bits = body.get('fault_bits')
+    if type(bits) is not int or not 0 <= bits <= 31:
+        return '主機狀態未知'
+    if bits == 0:
+        return '未回報主機異常'
+    names = ('維護', 'fail-safe', '遮蔽', 'error', '主機 CAN 資料過期')
+    return '／'.join(name for i, name in enumerate(names) if bits & (1 << i))
+
+def record_description(body):
+    code = body.get('code')
+    if code == 'VEHICLE_STATE':
+        return '車況快照', '車況取樣（非區間平均）', fault_status(body)
+    if code == 'DEVICE_STATUS':
+        details = [fault_status(body)]
+        for key, label in (('firmware_version', '韌體'), ('config_version', '設定版本'),
+                           ('start_uptime_ms', '取樣時運行毫秒'),
+                           ('dropped_heartbeat', '淘汰心跳'), ('dropped_state', '淘汰車況'),
+                           ('dropped_event', '淘汰事件記錄'), ('persistence_errors', '保存錯誤'),
+                           ('upload_interval_sec', '上傳週期秒'),
+                           ('heartbeat_interval_sec', '心跳週期秒')):
+            value = body.get(key)
+            if value is not None:
+                details.append(label+'：'+str(value))
+        return '轉譯器心跳／運作狀態', '心跳收到（不代表目前在線）', '；'.join(details)
+    return '警報事件', ('持續中' if body.get('ongoing') else
+                         ('已結束' if 'ongoing' in body else '狀態未知')), fault_status(body)
+
+def page(store):
+    snapshot = store.dashboard()
+    esc = lambda v: html.escape('—' if v is None else str(v), quote=True)
+    devices = ''.join('<tr>' + ''.join('<td>'+esc(v)+'</td>' for v in
+        (r['mac'], display_time(r['last_ms']), r['batches'], r['records'])) + '</tr>'
+        for r in snapshot['devices'])
+    counts = ''.join('<tr><td>'+esc(r['mac'])+'</td><td>'+esc(r['code'])+'</td><td>'+str(r['count'])+'</td></tr>'
+                     for r in snapshot['counts'])
+    rows = []
+    for r in snapshot['events']:
+        body = json.loads(r['body'])
+        occurred = body.get('start_time_ms') if body.get('time_valid') else r['first_received_ms']
+        origin = '設備' if body.get('time_valid') else '首次收件'
+        value = '1 次' if body.get('measurement_type') == 'count' else (
+            str(body.get('duration_sec'))+' 秒' if body.get('measurement_type') == 'duration' else '—')
+        name, status, detail = record_description(body)
+        values = (r['mac'], r['code'], name, display_time(occurred)+' '+origin, value, status,
+                  body.get('speed_kph'), body.get('headway_sec'), can_status(body), detail,
+                  r['version'], r['event_id'])
+        rows.append('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in values)+'</tr>')
+    return ('''<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <meta http-equiv="refresh" content="20"><title>ADAS 接收測試</title>
+      <style>body{font:16px system-ui;margin:24px;color:#17212b}table{border-collapse:collapse;
+      width:100%;margin:16px 0}td,th{padding:9px;border:1px solid #ccc;text-align:left;
+      overflow-wrap:anywhere}th{background:#e9eef4}small{color:#555}</style>
+      <h1>ADAS 接收測試</h1><p>每20秒更新。日期顯示為臺灣時間。
+      — 表示無有效資料或不適用，不是零。沒有另行改動設備設定。</p>
+      <h2>設備最後收件</h2><table><tr><th>MAC</th><th>最後收件</th><th>批次含重送</th>
+      <th>原始筆數含版本與重送</th></tr>'''+devices+'''</table>
+      <h2>警報計次</h2><p>按獨立event_id去重，含仍持續中的警報。</p>
+      <table><tr><th>MAC</th><th>代碼</th><th>次數</th></tr>'''+counts+'''</table>
+      <h2>最近100筆事件、車況與心跳</h2>
+      <p>車況快照：預設20秒取樣當下最新有效資料，非平均值。轉譯器心跳：預設300秒記錄運作狀態。
+      兩者不是警報；時間欄對週期資料表示取樣時間。離線資料可能補傳，收到心跳不等於現在在線。
+      部分 CAN 有效不必然故障，須依實際安裝的鏡頭判斷。淘汰／保存錯誤為設備累計計數。</p>
+      <table><tr><th>MAC</th><th>代碼</th><th>資料說明</th><th>開始／取樣時間</th>
+      <th>次數或時間</th><th>狀態</th><th>km/h</th><th>跟車秒數</th><th>CAN 資料</th>
+      <th>主機狀態／心跳詳情</th><th>版本</th><th>ID</th></tr>'''+
+      ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
+      <small>測試接收器0.1.1；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'ADASReceiver/'+VERSION
+    def log_message(self, *_):
+        pass  # The secret path must not enter access logs.
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
+    def answer(self, status, body, content_type='application/json; charset=utf-8'):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Connection', 'close')
+        if content_type.startswith('text/html'):
+            self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if self.server.role == 'ingest':
+            if path == '/health':
+                self.answer(200, {'ok':True, 'server_version':VERSION})
+            else:
+                self.answer(404, {'error':'not found'})
+        elif path == '/':
+            self.answer(200, page(self.server.store), 'text/html; charset=utf-8')
+        elif path == '/latest.json':
+            r = self.server.store.latest_receipt()
+            self.answer(200, json.loads(r['payload']) if r else {'data':[]})
+        else:
+            self.answer(404, {'error':'not found'})
+
+    def do_POST(self):
+        if self.server.role != 'ingest':
+            self.answer(405, {'error':'POST disabled'});return
+        # Hash first to give compare_digest uniform-length byte strings.
+        incoming = hashlib.sha256(self.path.encode('utf-8')).digest()
+        expected = hashlib.sha256(('/ingest/'+self.server.token).encode('utf-8')).digest()
+        if not hmac.compare_digest(incoming, expected):
+            self.answer(403, {'error':'forbidden'});return
+        if self.headers.get('Transfer-Encoding'):
+            self.answer(400, {'error':'chunked requests not supported'});return
+        if self.headers.get('Content-Type','').split(';')[0].strip().lower() != 'application/json':
+            self.answer(415, {'error':'application/json required'});return
+        try:
+            length = int(self.headers.get('Content-Length','-1'))
+            if length < 0:
+                self.answer(411, {'error':'Content-Length required'});return
+            if not 0 < length <= MAX_BYTES:
+                self.answer(413, {'error':'body too large or empty'});return
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError('incomplete request')
+            raw = data.decode('utf-8')
+            def reject_constant(_):
+                raise ValueError('non-finite JSON number')
+            payload = json.loads(raw, parse_constant=reject_constant)
+            result = self.server.store.receive(payload, raw, self.server.allowed)
+        except (ValueError, UnicodeError):
+            self.answer(400, {'error':'invalid adas.v1 payload'});return
+        except sqlite3.Error:
+            self.answer(503, {'error':'storage unavailable'});return
+        self.answer(200, result)
+        print('Saved receipt=%s MAC=%s records=%s' %
+              (result['receipt_id'], payload['mac'], result['received']), flush=True)
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self, address, store, role, config):
+        super().__init__(address, Handler)
+        self.store, self.role = store, role
+        self.token, self.allowed = config['token'], set(config['allowed_macs'])
+
+def load_config(path):
+    c = json.loads(path.read_text(encoding='utf-8'))
+    if not re.fullmatch(r'[0-9a-f]{64}', c.get('token','')):
+        raise ValueError('invalid token')
+    if not c.get('allowed_macs') or not all(MAC_RE.fullmatch(m) for m in c['allowed_macs']):
+        raise ValueError('invalid MAC list')
+    return c
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('--data-dir',type=Path,default=Path(__file__).parent/'data')
+    p.add_argument('--init',action='store_true')
+    p.add_argument('--mac',default='28:84:85:56:8A:EC')
+    p.add_argument('--show-ingest-path',action='store_true')
+    p.add_argument('--ingest-port',type=int,default=18080)
+    p.add_argument('--dashboard-port',type=int,default=18081)
+    a=p.parse_args();config_path=a.data_dir/'config.json'
+    if a.init:
+        if not MAC_RE.fullmatch(a.mac):p.error('invalid uppercase MAC')
+        a.data_dir.mkdir(parents=True,exist_ok=True)
+        try:
+            with config_path.open('x',encoding='utf-8') as f:
+                json.dump({'token':secrets.token_hex(32),'allowed_macs':[a.mac]},f,indent=2)
+            config_path.chmod(0o600)
+        except FileExistsError:
+            print('Existing config retained; token was not changed.')
+        print('Initialized. Keep data/config.json private.');return
+    if not config_path.exists():p.error('run --init first')
+    config=load_config(config_path)
+    if a.show_ingest_path:
+        print('/ingest/'+config['token']);return
+    store=Store(a.data_dir/'adas.sqlite3')
+    with contextlib.ExitStack() as stack:
+        servers=[]
+        for role,port in [('ingest',a.ingest_port),('dashboard',a.dashboard_port)]:
+            server=Server(('127.0.0.1',port),store,role,config)
+            stack.callback(server.server_close);servers.append(server)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+        print('Ingest localhost:%s; local-only dashboard http://localhost:%s' %
+              (a.ingest_port,a.dashboard_port),flush=True)
+        print('Publish ONLY the ingestion port. Ctrl+C stops this test server.',flush=True)
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            for s in servers:s.shutdown()
+
+if __name__=='__main__':main()

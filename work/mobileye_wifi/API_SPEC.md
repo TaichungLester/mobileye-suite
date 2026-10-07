@@ -1,0 +1,150 @@
+# ADAS JSON / 後台介接草案 v1（韌體0.1.2）
+
+本文件是我們自行定義的韌體接口，不是斗立已確認或既有 TBOX 格式的宣稱。
+正式上线前請斗立確認 envelope、回應配置格式、去重、時間 null 的處理。
+
+## HTTP
+
+兩站 HTTPS POST，Content-Type `application/json`，不帶應用層認證。
+HTTP **200** 算整批成功；其他狀態（包含其他 2xx）及連線失敗均重送。
+不跟隨重新導向；驗證公開 CA 憑證。兩站獨立 pending/ACK。
+最多 16 筆/批；每 20 秒開新上傳窗口，有積壓時可分多批追送，失敗每站以 5..300 秒退避。
+因此「20 秒」不是保證整個 20 秒只有一次 HTTP；追送時可能多次。
+無警報仍送車況（20 秒）及心跳（300 秒），有車況時合併同批。
+
+## 上傳範例
+
+```json
+{
+  "schema_version": "adas.v1",
+  "mac": "AA:BB:CC:DD:EE:FF",
+  "message_type": "batch",
+  "config_version": 2,
+  "sent_time_ms": 1791331200000,
+  "data": [{
+    "event_id": "AA:BB:CC:DD:EE:FF-0123456789ABCDEF-1",
+    "version": 3,
+    "code": "PDZ_FRONT",
+    "config_version": 2,
+    "source_can_id": "0x630",
+    "ongoing": false,
+    "end_reason": "cleared",
+    "time_valid": true,
+    "time_source": "device",
+    "start_time_ms": 1791331190000,
+    "last_seen_time_ms": 1791331192500,
+    "end_time_ms": 1791331192500,
+    "measurement_type": "duration",
+    "duration_sec": 2.5,
+    "active_duration_sec": 2.3,
+    "start_uptime_ms": 10000,
+    "last_seen_uptime_ms": 12500,
+    "speed_kph": 40,
+    "headway_valid": true,
+    "headway_sec": 1.2,
+    "estimated_distance_m": 13.3333333333,
+    "min_headway_sec": 1.2,
+    "can_valid_mask": 31,
+    "fault_bits": 0
+  }]
+}
+```
+
+時間為 UTC Unix epoch 毫秒。`sent_time_ms` 與事件时间各自判定有效性。
+未校時：事件 `start_time_ms / last_seen_time_ms / end_time_ms=null`，`time_valid=false`，`time_source=server_received_time`。
+ongoing 事件的 `end_time_ms=null`；`end_reason=ongoing`。
+0 時長短事件仍有效。版本為累計快照，不能把各版本 duration 加總。
+次數型事件（FCW、UFCW、PCW及各方向PCW、左右LDW）改為 `measurement_type=count` / `count=1`，不含 duration_sec / active_duration_sec。
+同一警報段無論收到多少CAN frame都只算1次；正常接收下沿用最後警報間隔<=3秒合併，超過3秒新ID。CAN資料中斷/重啟等仍依既有結束規則分段。
+同一event_id的多個版本、ongoing/final更新及HTTP重送只算一次，不能把每個POST內的count再次加總。
+跟車過近和PDZ為持續型。HMW與DEVICE_FAULT維持原持續型，車況/心跳沒有measurement_type/count/duration。
+後台以 `mac + event_id` 作 key，只更新較大 `version`，相同/較小版本不得重複入帳。
+後台使用網站時間時，第一次收件記錄固定；補傳無法還原未校時事件真實的發生日期。
+
+次數型警報的代表性片段（其餘共同欄位仍保留）：
+
+```json
+{
+  "event_id": "28:84:85:56:8A:EC-0123456789ABCDEF-1",
+  "version": 1,
+  "code": "FCW",
+  "measurement_type": "count",
+  "count": 1,
+  "ongoing": false,
+  "end_reason": "cleared"
+}
+```
+
+0.1.1及之前已成功送出的警報JSON不自動回改或重送。後台若統計歷史舊FCW/PCW/LDW/UFCW，仍應依獨立event_id算一次，不可把旧duration當成次數。
+Flash事件結構/事件ID/雙站ACK未改動；尚未上傳的舊事件會以新JSON格式送出。
+
+## 欄位與代碼
+
+`speed_kph`：0x760 的速度，availability 不成立/255/來源過期為 null。
+`headway_sec`：0x700 的跟車秒數，0.1 秒單位；valid 無效/raw0/raw>99/來源過期為 null。
+`estimated_distance_m`：速度 / 3.6 × 跟車秒數，兩者有效才輸出，**是估算不是 Mobileye 實測物體距離**。
+`min_headway_sec`：事件期間可取得的最小跟車秒數，無有效樣本則省略。
+`HEADWAY_LOW` 另外含 `headway_threshold_sec`，此段採用的固定門檻。
+
+| code | 意義 | 來源 |
+|---|---|---|
+| HMW | Mobileye 跟車音響警示 | 0x700 |
+| HEADWAY_LOW | 自訂門檻跟車過近持續事件 | 0x700 |
+| FCW / UFCW | 前碰撞 / 都市前碰撞警示 | 0x700 |
+| LDW_LEFT / LDW_RIGHT | 左 / 右偏離 | 0x700 |
+| PCW | 主機行人碰撞警示 | 0x700 |
+| PCW_LEFT / PCW_RIGHT / PCW_FRONT | Shield 左 / 右 / MOIS 行人碰撞警示 | 0x610 / 0x620 / 0x630 |
+| PDZ_LEFT / PDZ_RIGHT / PDZ_FRONT | Shield 左 / 右 / MOIS 危險區行人 | 0x610 / 0x620 / 0x630 |
+| DEVICE_FAULT | 主機維護 / fail-safe / 遮蔽 / error | 0x700 |
+| VEHICLE_STATE | 車況快照：預設每20秒記錄當下最新有效車速／跟車資訊，非區間平均、非警報 | 0x700 / 0x760 |
+| DEVICE_STATUS | 轉譯器心跳／運作狀態：預設每300秒記錄設備運行資訊，非警報 | 設備 |
+
+`can_valid_mask`：bit0=700、bit1=760、bit2=610、bit3=620、bit4=630；樣本 1500ms 内有效。
+`fault_bits`：bit0=維護、bit1=fail-safe、bit2=遮蔽、bit3=error、bit4=主機資料過期。
+end_reason：`cleared / data_lost / monitor_disabled / reboot / ongoing`。
+車況/心跳沿用 event_id/version/time 等共同欄位，但沒有 source/ongoing/duration/end 欄位。
+心跳另外含 firmware_version、dropped_heartbeat、dropped_state、dropped_event、persistence_errors、upload_interval_sec、heartbeat_interval_sec。
+兩種週期資料的 start_time_ms / last_seen_time_ms 為取樣時間；start_uptime_ms 為取樣時自開機起的運行毫秒。null 表示無有效資料或不適用，不是零。
+後台建議以 can_valid_mask 顯示「五組 CAN 資料有效／部分 CAN 資料有效／CAN 無有效資料」；部分有效須依實際裝設的鏡頭判斷，不直接視為故障。
+fault_bits=0 表示未回報這些主機異常，不代表整個設備所有功能正常；16 表示主機 CAN 資料過期，不是 Mobileye 本體故障。
+心跳可能離線補傳，收到心跳不代表設備目前在線；若實作在線判讀，須同時參考取樣、送出與後台收件時間。未校時的舊資料不能據此確定目前在線。
+持續事件 version 只保存最近版本，dropped_event 是淘汰記錄數，不是保證精準的獨立事件段數。
+
+## 遠端設定 - 待斗立確認
+
+建議主站 HTTP200 body 可帶：
+
+```json
+{
+  "config": {
+    "version": 3,
+    "upload_interval_sec": 20,
+    "state_interval_sec": 20,
+    "heartbeat_interval_sec": 300,
+    "config_poll_interval_sec": 300,
+    "headway_threshold_sec": 1.2,
+    "merge_ms": 3000,
+    "pdz_merge_ms": 500,
+    "enabled_mask": 16383
+  }
+}
+```
+
+缺少欄位保留原設定；完整驗證並成功 NVS 保存後才套用，錯誤整包拒絕。
+主站需使用 **比裝置 config_version 大** 的 version；本地配網/設定也會遞增，主站應先看上傳的 version。
+副站回覆設定一律忽略，避免兩邊衝突。
+無資料可上傳時，主站以同 URL 收 `message_type=config_poll`、`data=[]`；這是提案，非既有 API 功能。
+不支援後台主動連入 AP 下指令；由設備向外連線取得設定。
+
+| 設定 | 範圍 |
+|---|---|
+| upload_interval_sec / state_interval_sec | 5..3600，整數 |
+| heartbeat_interval_sec / config_poll_interval_sec | 30..3600，整數 |
+| headway_threshold_sec | 0.1..9.9，0.1 精度 |
+| merge_ms | 100..10000，整數 |
+| pdz_merge_ms | 100..3000，整數 |
+| enabled_mask | 0..16383，bit0..13 對應事件 enum，不含車況/心跳 |
+
+事件遮罩 bit 順序：HMW、HEADWAY_LOW、FCW、UFCW、LDW_LEFT、LDW_RIGHT、PCW、PCW_LEFT、PCW_RIGHT、PCW_FRONT、PDZ_LEFT、PDZ_RIGHT、PDZ_FRONT、DEVICE_FAULT。
+不允許遠端改 Wi-Fi 密碼、後台 URL 或總上傳開關；這些只允許本地配網接口。
+HTTP200 即 ACK，即使回應沒有設定或設定無效，該批事件仍算成功。

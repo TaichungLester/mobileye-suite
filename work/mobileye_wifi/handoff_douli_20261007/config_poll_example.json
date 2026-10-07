@@ -1,0 +1,8 @@
+{
+  "schema_version": "adas.v1",
+  "mac": "AA:BB:CC:DD:EE:FF",
+  "message_type": "config_poll",
+  "config_version": 7,
+  "sent_time_ms": 1791331220000,
+  "data": []
+}

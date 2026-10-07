@@ -1,0 +1,13 @@
+{
+  "config": {
+    "version": 8,
+    "upload_interval_sec": 20,
+    "state_interval_sec": 20,
+    "heartbeat_interval_sec": 300,
+    "config_poll_interval_sec": 300,
+    "headway_threshold_sec": 1.2,
+    "merge_ms": 3000,
+    "pdz_merge_ms": 500,
+    "enabled_mask": 16383
+  }
+}
