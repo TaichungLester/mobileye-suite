@@ -82,6 +82,21 @@ class Tests(unittest.TestCase):
         self.post(sample());reopened=Store(self.store.path)
         self.assertEqual(reopened.dashboard()['counts'][0]['count'],1)
 
+    def test_minimum_headway_display(self):
+        p=sample();r=p['data'][0]
+        r.update(headway_valid=True,headway_sec=1.2,min_headway_sec=0.6)
+        self.post(p)
+        rendered=page(self.store).decode()
+        self.assertIn('<th>最小跟車秒數</th>',rendered)
+        self.assertIn('<td>0.6</td>',rendered)
+        self.assertNotIn('<td>1.2</td>',rendered)
+        r.pop('min_headway_sec');r['version']=2
+        self.post(p)
+        rendered=page(self.store).decode()
+        self.assertNotIn('<td>0.6</td>',rendered)
+        self.assertNotIn('<td>1.2</td>',rendered)
+        self.assertIn('<td>—</td>',rendered)
+
     def test_status_descriptions(self):
         self.assertIn('未知', can_status({}))
         self.assertIn('無有效', can_status({'can_valid_mask':0}))

@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.2'
+VERSION = '0.1.3'
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
 COUNT_CODES = {'FCW', 'UFCW', 'LDW_LEFT', 'LDW_RIGHT', 'PCW',
@@ -208,7 +208,7 @@ def page(store):
             status = '持續中' if body.get('ongoing') else ('已結束' if 'ongoing' in body else '狀態未知')
         values = (r['mac'], r['code'], name, display_time(occurred)+' '+origin, value, status,
                   body.get('speed_kph') if r['code'] != 'DEVICE_STATUS' else None,
-                  body.get('headway_sec') if r['code'] != 'DEVICE_STATUS' else None,
+                  body.get('min_headway_sec') if r['code'] != 'DEVICE_STATUS' else None,
                   r['version'], r['event_id'])
         rows.append('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in values)+'</tr>')
     return ('''<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
@@ -227,10 +227,10 @@ def page(store):
       <p>心跳只顯示取樣前1.5秒內是否收到任一指定車輛 CAN ID。
       離線資料可能補傳，收到心跳不等於現在在線。</p>
       <table><tr><th>MAC</th><th>代碼</th><th>資料說明</th><th>開始／取樣時間</th>
-      <th>次數或時間</th><th>狀態</th><th>km/h</th><th>跟車秒數</th>
+      <th>次數或時間</th><th>狀態</th><th>km/h</th><th>最小跟車秒數</th>
       <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.2；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.1.3；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION
