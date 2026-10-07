@@ -19,7 +19,8 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.3'
+VERSION = '0.1.4'
+HEADWAY_MIN_ACTIVE_SEC = 2.0
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
 COUNT_CODES = {'FCW', 'UFCW', 'LDW_LEFT', 'LDW_RIGHT', 'PCW',
@@ -41,6 +42,16 @@ def display_time(value):
 
 def integer(value, minimum=0):
     return type(value) is int and value >= minimum
+
+def headway_classification(body):
+    active = body.get('active_duration_sec')
+    if type(active) not in (int, float) or not math.isfinite(active) or active < 0:
+        return '有效時間未知', False
+    if body.get('ongoing') is not False:
+        return ('達2秒門檻，待結束' if active >= HEADWAY_MIN_ACTIVE_SEC else '未達2秒，觀察中'), False
+    if active < HEADWAY_MIN_ACTIVE_SEC:
+        return '短暫跟車過近', False
+    return '跟車過近（納入統計）', True
 
 def validate(payload, allowed):
     if not isinstance(payload, dict) or payload.get('schema_version') != 'adas.v1':
@@ -139,7 +150,13 @@ class Store:
             counts = [dict(r) for r in c.execute('''SELECT mac,code,COUNT(*) count FROM events
                 WHERE code IN ('FCW','UFCW','LDW_LEFT','LDW_RIGHT','PCW',
                 'PCW_LEFT','PCW_RIGHT','PCW_FRONT') GROUP BY mac,code''')]
-        return {'devices': devices, 'counts': counts, 'events': events}
+            headway = {}
+            for row in c.execute("SELECT mac,body FROM events WHERE code='HEADWAY_LOW'"):
+                total = headway.setdefault(row['mac'], {'mac':row['mac'], 'count':0})
+                if headway_classification(json.loads(row['body']))[1]:
+                    total['count'] += 1
+        return {'devices': devices, 'counts': counts, 'events': events,
+                'headway_counts': list(headway.values())}
 
     def latest_receipt(self):
         with self.connection() as c:
@@ -192,6 +209,8 @@ def page(store):
         for r in snapshot['devices'])
     counts = ''.join('<tr><td>'+esc(r['mac'])+'</td><td>'+esc(r['code'])+'</td><td>'+str(r['count'])+'</td></tr>'
                      for r in snapshot['counts'])
+    headway_counts = ''.join('<tr><td>'+esc(r['mac'])+'</td><td>'+str(r['count'])+'</td></tr>'
+                            for r in snapshot['headway_counts'])
     rows = []
     for r in snapshot['events']:
         body = json.loads(r['body'])
@@ -206,6 +225,10 @@ def page(store):
         else:
             name = '警報事件'
             status = '持續中' if body.get('ongoing') else ('已結束' if 'ongoing' in body else '狀態未知')
+            if r['code'] == 'HEADWAY_LOW':
+                name = headway_classification(body)[0]
+                active = body.get('active_duration_sec')
+                value = str(active)+' 秒（有效累計）' if type(active) in (int, float) else '—'
         values = (r['mac'], r['code'], name, display_time(occurred)+' '+origin, value, status,
                   body.get('speed_kph') if r['code'] != 'DEVICE_STATUS' else None,
                   body.get('min_headway_sec') if r['code'] != 'DEVICE_STATUS' else None,
@@ -223,6 +246,9 @@ def page(store):
       <th>原始筆數含版本與重送</th></tr>'''+devices+'''</table>
       <h2>警報計次</h2><p>按獨立event_id去重，含仍持續中的警報。</p>
       <table><tr><th>MAC</th><th>代碼</th><th>次數</th></tr>'''+counts+'''</table>
+      <h2>跟車過近統計</h2><p>只計已結束且有效過近累計達2秒的獨立事件。
+      短暫事件仍保留，未結束事件暫不計次；此篩選不能判斷插車或駕駛責任。</p>
+      <table><tr><th>MAC</th><th>符合門檻的已結束事件數</th></tr>'''+headway_counts+'''</table>
       <h2>最近100筆警報與設備心跳</h2>
       <p>心跳只顯示取樣前1.5秒內是否收到任一指定車輛 CAN ID。
       離線資料可能補傳，收到心跳不等於現在在線。</p>
@@ -230,7 +256,7 @@ def page(store):
       <th>次數或時間</th><th>狀態</th><th>km/h</th><th>最小跟車秒數</th>
       <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.3；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.1.4；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION

@@ -6,7 +6,7 @@ import threading
 import unittest
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from server import Server, Store, page, can_status, fault_status, record_description
+from server import Server, Store, page, can_status, fault_status, record_description, headway_classification
 
 MAC='28:84:85:56:8A:EC'
 TOKEN='a'*64
@@ -96,6 +96,31 @@ class Tests(unittest.TestCase):
         self.assertNotIn('<td>0.6</td>',rendered)
         self.assertNotIn('<td>1.2</td>',rendered)
         self.assertIn('<td>—</td>',rendered)
+
+    def test_headway_boundaries(self):
+        self.assertEqual(headway_classification({'ongoing':False,'active_duration_sec':1.999}), ('短暫跟車過近',False))
+        self.assertTrue(headway_classification({'ongoing':False,'active_duration_sec':2})[1])
+        self.assertFalse(headway_classification({'ongoing':True,'active_duration_sec':20})[1])
+        self.assertFalse(headway_classification({'duration_sec':60,'ongoing':False})[1])
+
+    def test_headway_stats_dedup(self):
+        p=sample();r=p['data'][0];r.pop('count')
+        r.update(code='HEADWAY_LOW',measurement_type='duration',duration_sec=8,
+                 active_duration_sec=1.5,ongoing=False,min_headway_sec=0.6)
+        self.post(p)
+        self.assertEqual(self.store.dashboard()['headway_counts'][0]['count'],0)
+        self.assertIn('短暫跟車過近',page(self.store).decode())
+        r['version']=2;r['active_duration_sec']=2;r['ongoing']=True
+        self.post(p)
+        self.assertEqual(self.store.dashboard()['headway_counts'][0]['count'],0)
+        r['version']=3;r['ongoing']=False
+        self.post(p);self.post(p)
+        self.assertEqual(self.store.dashboard()['headway_counts'][0]['count'],1)
+        self.assertIn('2 秒（有效累計）',page(self.store).decode())
+        r['version']=2;r['active_duration_sec']=0.5
+        self.post(p)
+        self.assertEqual(self.store.dashboard()['headway_counts'][0]['count'],1)
+        self.assertEqual(len(self.store.dashboard()['events']),1)
 
     def test_status_descriptions(self):
         self.assertIn('未知', can_status({}))
