@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.5'
+VERSION = '0.1.6'
 HEADWAY_MIN_ACTIVE_SEC = 2.0
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
@@ -52,6 +52,23 @@ def headway_classification(body):
     if active < HEADWAY_MIN_ACTIVE_SEC:
         return '短暫跟車過近', False
     return '跟車過近（納入統計）', True
+
+def validate_remote_config(config):
+    allowed = {'version','upload_interval_sec','heartbeat_interval_sec','headway_threshold_sec','vehicle_no'}
+    if not isinstance(config,dict) or set(config)-allowed or not integer(config.get('version'),1) or config['version'] > 4294967295:
+        raise ValueError('invalid remote config keys or version')
+    for key,minimum in (('upload_interval_sec',5),('heartbeat_interval_sec',30)):
+        if key in config and (not integer(config[key],minimum) or config[key]>3600):
+            raise ValueError('invalid interval')
+    if 'headway_threshold_sec' in config:
+        v=config['headway_threshold_sec']
+        if type(v) not in (int,float) or not math.isfinite(v) or not .1<=v<=9.9 or abs(v*10-round(v*10))>.0001:
+            raise ValueError('invalid headway threshold')
+    if 'vehicle_no' in config:
+        v=config['vehicle_no']
+        if not isinstance(v,str) or len(v.encode('utf-8'))>32 or any(ord(c)<32 or ord(c)==127 for c in v):
+            raise ValueError('invalid vehicle number')
+    return config
 
 def validate(payload, allowed):
     if not isinstance(payload, dict) or payload.get('schema_version') != 'adas.v1':
@@ -112,6 +129,8 @@ class Store:
                 updated_ms INTEGER NOT NULL, body TEXT NOT NULL,
                 PRIMARY KEY(mac,event_id));
               CREATE INDEX IF NOT EXISTS receipt_mac_time ON receipts(mac,received_ms);
+              CREATE TABLE IF NOT EXISTS remote_settings (
+                mac TEXT PRIMARY KEY, version INTEGER NOT NULL, body TEXT NOT NULL);
             ''')
 
     @contextlib.contextmanager
@@ -162,6 +181,20 @@ class Store:
         with self.connection() as c:
             r = c.execute('SELECT * FROM receipts ORDER BY id DESC LIMIT 1').fetchone()
             return dict(r) if r else None
+
+    def set_remote_config(self, mac, config):
+        validate_remote_config(config)
+        with self.connection() as c:
+            old=c.execute('SELECT version FROM remote_settings WHERE mac=?',(mac,)).fetchone()
+            if old and config['version']<=old['version']:
+                raise ValueError('new version must exceed the stored remote version')
+            c.execute('INSERT OR REPLACE INTO remote_settings VALUES(?,?,?)',
+                      (mac,config['version'],json.dumps(config,ensure_ascii=False,allow_nan=False)))
+
+    def remote_config(self, mac, device_version):
+        with self.connection() as c:
+            row=c.execute('SELECT version,body FROM remote_settings WHERE mac=?',(mac,)).fetchone()
+        return json.loads(row['body']) if row and row['version']>device_version else None
 
 def can_status(body):
     mask = body.get('can_valid_mask')
@@ -251,7 +284,7 @@ def page(store):
       <th>次數或時間</th><th>狀態</th><th>km/h</th><th>最小跟車秒數</th>
       <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.5；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.1.6；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION
@@ -321,6 +354,9 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(400, {'error':'invalid adas.v1 payload'});return
         except sqlite3.Error:
             self.answer(503, {'error':'storage unavailable'});return
+        config=self.server.store.remote_config(payload['mac'],payload['config_version'])
+        if config is not None:
+            result['config']=config
         self.answer(200, result)
         print('Saved receipt=%s MAC=%s records=%s' %
               (result['receipt_id'], payload['mac'], result['received']), flush=True)
@@ -346,6 +382,7 @@ def main():
     p.add_argument('--init',action='store_true')
     p.add_argument('--mac',default='28:84:85:56:8A:EC')
     p.add_argument('--show-ingest-path',action='store_true')
+    p.add_argument('--set-remote-config',type=Path,help='Local-only JSON file containing {config:{...}}')
     p.add_argument('--ingest-port',type=int,default=18080)
     p.add_argument('--dashboard-port',type=int,default=18081)
     a=p.parse_args();config_path=a.data_dir/'config.json'
@@ -364,6 +401,14 @@ def main():
     if a.show_ingest_path:
         print('/ingest/'+config['token']);return
     store=Store(a.data_dir/'adas.sqlite3')
+    if a.set_remote_config:
+        if a.mac not in config['allowed_macs']:p.error('MAC not allowed')
+        try:
+            envelope=json.loads(a.set_remote_config.read_text(encoding='utf-8-sig'))
+            if not isinstance(envelope,dict) or set(envelope)!={'config'}:raise ValueError('expected {config:{...}}')
+            store.set_remote_config(a.mac,envelope['config'])
+        except (OSError,ValueError) as err:p.error(str(err))
+        print('Remote config saved for MAC %s version %s. Only newer settings are returned.' % (a.mac,envelope['config']['version']));return
     with contextlib.ExitStack() as stack:
         servers=[]
         for role,port in [('ingest',a.ingest_port),('dashboard',a.dashboard_port)]:

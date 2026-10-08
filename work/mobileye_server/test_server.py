@@ -6,7 +6,7 @@ import threading
 import unittest
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from server import Server, Store, page, can_status, fault_status, record_description, headway_classification
+from server import Server, Store, page, can_status, fault_status, record_description, headway_classification, validate_remote_config
 
 MAC='28:84:85:56:8A:EC'
 TOKEN='a'*64
@@ -102,6 +102,28 @@ class Tests(unittest.TestCase):
         rendered=page(self.store).decode()
         self.assertIn('<th>車號</th>',rendered);self.assertIn('ABC-1234',rendered)
         self.assertNotIn('<h2>警報計次',rendered);self.assertNotIn('<h2>跟車過近統計',rendered)
+
+    def test_remote_config_reply_and_confirm(self):
+        cfg={'version':10,'upload_interval_sec':20,'heartbeat_interval_sec':300,
+             'headway_threshold_sec':1.4,'vehicle_no':'ABC-1234'}
+        self.store.set_remote_config(MAC,cfg)
+        self.assertEqual(Store(self.store.path).remote_config(MAC,9),cfg)
+        status,reply=self.post(sample());self.assertEqual(status,200);self.assertEqual(reply['config'],cfg)
+        p=sample();p.update(message_type='config_poll',data=[])
+        self.assertEqual(self.post(p)[1]['config'],cfg)
+        p['config_version']=10;self.assertNotIn('config',self.post(p)[1])
+        p['config_version']=11;self.assertNotIn('config',self.post(p)[1])
+        self.assertIsNone(self.store.remote_config('AA:BB:CC:DD:EE:FF',1))
+        with self.assertRaises(ValueError):self.store.set_remote_config(MAC,cfg)
+
+    def test_remote_config_validation(self):
+        for cfg in ({'version':True},{'version':1,'vehicle_no':None},
+                    {'version':1,'vehicle_no':'字'*11},{'version':1,'vehicle_no':'A\nB'},
+                    {'version':1,'headway_threshold_sec':1.25},
+                    {'version':1,'upload_interval_sec':4},
+                    {'version':1,'primary_url':'https://example.com'}):
+            with self.assertRaises(ValueError):validate_remote_config(cfg)
+        self.assertEqual(validate_remote_config({'version':1,'vehicle_no':''})['vehicle_no'],'')
 
     def test_headway_boundaries(self):
         self.assertEqual(headway_classification({'ongoing':False,'active_duration_sec':1.999}), ('短暫跟車過近',False))

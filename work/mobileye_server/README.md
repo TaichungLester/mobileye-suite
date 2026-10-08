@@ -1,5 +1,10 @@
 # 辦公室 WSL ADAS 接收測試 server
 
+## 最新版本0.1.6 Cubi主站設定測試
+
+支援從本機CLI指定每台MAC的遠端設定，保存SQLite；上傳／config_poll成功回應僅在目標version大於裝置版本時帶config。支持version、upload_interval_sec、heartbeat_interval_sec、headway_threshold_sec、vehicle_no，其他鍵拒絕。不新增公開管理API、不變更密鑰。
+操作見CUBI_CONFIG_TEST.md，包為mobileye_server_wsl_v016.zip，15項測試；以下0.1.5等說明為歷史更新。不使用Cubi主站測試時，無已存遠端設定的裝置仍只回一般成功回應。
+
 ## 最新版本0.1.5（以下0.1.1為歷史說明）
 
 一般頁移除警報計次與跟車統計區塊，保留事件明細及2秒跟車分類。新增車號欄，使用每筆data的vehicle_no；舊記錄未提供／空字串顯示 —，不以目前車號回填舊事件。不修改SQLite格式或接收密鑰。
