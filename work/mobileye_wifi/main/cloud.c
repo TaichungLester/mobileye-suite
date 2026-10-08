@@ -35,6 +35,7 @@ static cJSON *record_json(const event_record_t *r) {
  snprintf(id,sizeof(id),"%s-%016llX-%lu",network_mac(),(unsigned long long)r->boot_id,(unsigned long)r->id);
  cJSON_AddStringToObject(j,"event_id",id);cJSON_AddNumberToObject(j,"version",r->version);cJSON_AddStringToObject(j,"code",event_code_name(r->code));
  cJSON_AddNumberToObject(j,"config_version",r->config_version);cJSON_AddBoolToObject(j,"time_valid",r->time_valid);
+ cJSON_AddStringToObject(j,"vehicle_no",r->vehicle_no);
  cJSON_AddStringToObject(j,"time_source",r->time_valid?"device":"server_received_time");
  timestamp(j,"start_time_ms",r->start_epoch_ms,r->time_valid);timestamp(j,"last_seen_time_ms",r->last_epoch_ms,r->time_valid);
  if(r->code<EV_COUNT) {
@@ -87,7 +88,7 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const store_item_t *i
  status_led_upload_end(success);
  if(success) {
   if(count && store_ack(endpoint,items,count)!=ESP_OK) ESP_LOGW("cloud","ACK could not persist, duplicate retry is possible");
-  // Only the primary site (CSBus) is allowed to update settings; ignore secondary configuration.
+  // Only the primary site may update settings; ignore secondary configuration.
   if(endpoint==0&&!response->overflow&&response->length) {
    cJSON *j=cJSON_ParseWithLength(response->text,response->length+1);const cJSON *config=cJSON_GetObjectItemCaseSensitive(j,"config");
    if(config && config_apply_json(config,true)!=ESP_OK) ESP_LOGW("cloud","Remote config rejected; previous valid config retained");

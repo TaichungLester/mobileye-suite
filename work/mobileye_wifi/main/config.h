@@ -10,6 +10,8 @@ typedef struct {
  uint16_t threshold_ds;
  bool upload_enabled;
  char ssid[33], password[65], endpoint[2][URL_LEN];
+ uint8_t legacy_padding[3];
+ char vehicle_no[VEHICLE_NO_LEN];
 } app_config_t;
 esp_err_t config_init(void);
 app_config_t config_get(void);

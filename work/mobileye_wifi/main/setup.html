@@ -4,6 +4,7 @@
 <section><h2>車上 Wi-Fi</h2><button id="scan">搜尋 Wi-Fi</button><select id="networks"><option>請先搜尋</option></select>
 <label>AP 名稱<input id="ssid" maxlength="32" autocomplete="off"></label><label>AP 密碼<input id="password" type="password" maxlength="63" autocomplete="new-password"></label>
 <button id="connect">測試連線並保存</button><small>連線成功才保存。測試約40秒；失敗會保留原設定。熱點維持開啟直到重新開機。</small></section>
+<section><h2>車號設定</h2><label>車號或車牌<input id="vehicle_no" maxlength="32" autocomplete="off"></label><small>最多32 UTF-8 bytes；留空清除。新事件使用新車號，持續中與離線舊事件保留原值。斗立主站也可回傳設定。</small><button id="save_vehicle" disabled>保存車號</button></section>
 <section><h2>傳送設定</h2><label>事件上傳秒數<input id="upload_interval_sec" type="number" min="5" max="3600"></label>
 <label>心跳秒數<input id="heartbeat_interval_sec" type="number" min="30" max="3600"></label>
 <label>跟車門檻（秒）<input id="headway_threshold_sec" type="number" min="0.1" max="9.9" step="0.1"></label>
@@ -18,7 +19,8 @@
 let token='';const $=id=>document.getElementById(id);const fields=['upload_interval_sec','heartbeat_interval_sec','headway_threshold_sec'];const urlFields=['primary_url','secondary_url'];
 async function call(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(body)}:{});if(!r.ok)throw Error(await r.text());return r.json();}
 async function load(){const c=await call('/api/config');token=c.setup_token;$('status').textContent=`裝置 ${c.mac}｜Wi-Fi ${c.connected?'已連線':'未連線'}｜待送 ${c.pending_primary}/${c.pending_secondary}｜校時 ${c.time_valid?'完成':'未完成'}｜設定測試 ${c.wifi_test_result}`;return c;}
-load().then(c=>{$('ssid').value=c.ssid;fields.forEach(f=>$(f).value=c[f]);urlFields.forEach(f=>$(f).value=c[f]);$('upload_enabled').checked=c.upload_enabled;$('save_urls').disabled=false;}).catch(e=>$('message').textContent=e.message);
+load().then(c=>{$('ssid').value=c.ssid;$('vehicle_no').value=c.vehicle_no||'';fields.forEach(f=>$(f).value=c[f]);urlFields.forEach(f=>$(f).value=c[f]);$('upload_enabled').checked=c.upload_enabled;$('save_urls').disabled=false;$('save_vehicle').disabled=false;}).catch(e=>$('message').textContent=e.message);
+$('save_vehicle').onclick=async()=>{const b=$('save_vehicle');try{const v=$('vehicle_no').value.trim();if(new TextEncoder().encode(v).length>32||/[\x00-\x1f\x7f]/.test(v))throw Error('車號最多32 UTF-8 bytes，不可含控制字元');b.disabled=true;const saved=await call('/api/config',{vehicle_no:v});$('vehicle_no').value=saved.vehicle_no||'';$('message').textContent='車號已保存，新事件開始使用';}catch(e){$('message').textContent=e.message;}finally{b.disabled=false;}};
 $('scan').onclick=async()=>{try{const list=await call('/api/scan');$('networks').replaceChildren();list.forEach(a=>{const o=document.createElement('option');o.value=a.ssid;o.textContent=`${a.ssid} (${a.rssi} dBm)`;$('networks').append(o);});if(list.length)$('ssid').value=list[0].ssid;}catch(e){$('message').textContent=e.message;}};
 $('networks').onchange=()=>$('ssid').value=$('networks').value;
 $('connect').onclick=async()=>{try{await call('/api/wifi',{ssid:$('ssid').value,password:$('password').value});$('password').value='';$('message').textContent='測試中，請查看上方連線狀態。';}catch(e){$('message').textContent=e.message;}};

@@ -97,6 +97,12 @@ class Tests(unittest.TestCase):
         self.assertNotIn('<td>1.2</td>',rendered)
         self.assertIn('<td>—</td>',rendered)
 
+    def test_vehicle_and_no_count_panels(self):
+        p=sample();p['data'][0]['vehicle_no']='ABC-1234';self.post(p)
+        rendered=page(self.store).decode()
+        self.assertIn('<th>車號</th>',rendered);self.assertIn('ABC-1234',rendered)
+        self.assertNotIn('<h2>警報計次',rendered);self.assertNotIn('<h2>跟車過近統計',rendered)
+
     def test_headway_boundaries(self):
         self.assertEqual(headway_classification({'ongoing':False,'active_duration_sec':1.999}), ('短暫跟車過近',False))
         self.assertTrue(headway_classification({'ongoing':False,'active_duration_sec':2})[1])

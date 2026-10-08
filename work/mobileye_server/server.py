@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.4'
+VERSION = '0.1.5'
 HEADWAY_MIN_ACTIVE_SEC = 2.0
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
@@ -229,7 +229,7 @@ def page(store):
                 name = headway_classification(body)[0]
                 active = body.get('active_duration_sec')
                 value = str(active)+' 秒（有效累計）' if type(active) in (int, float) else '—'
-        values = (r['mac'], r['code'], name, display_time(occurred)+' '+origin, value, status,
+        values = (r['mac'], body.get('vehicle_no') or None, r['code'], name, display_time(occurred)+' '+origin, value, status,
                   body.get('speed_kph') if r['code'] != 'DEVICE_STATUS' else None,
                   body.get('min_headway_sec') if r['code'] != 'DEVICE_STATUS' else None,
                   r['version'], r['event_id'])
@@ -244,19 +244,14 @@ def page(store):
       — 表示無有效資料或不適用，不是零。沒有另行改動設備設定。</p>
       <h2>設備最後收件</h2><table><tr><th>MAC</th><th>最後收件</th><th>批次含重送</th>
       <th>原始筆數含版本與重送</th></tr>'''+devices+'''</table>
-      <h2>警報計次</h2><p>按獨立event_id去重，含仍持續中的警報。</p>
-      <table><tr><th>MAC</th><th>代碼</th><th>次數</th></tr>'''+counts+'''</table>
-      <h2>跟車過近統計</h2><p>只計已結束且有效過近累計達2秒的獨立事件。
-      短暫事件仍保留，未結束事件暫不計次；此篩選不能判斷插車或駕駛責任。</p>
-      <table><tr><th>MAC</th><th>符合門檻的已結束事件數</th></tr>'''+headway_counts+'''</table>
       <h2>最近100筆警報與設備心跳</h2>
       <p>心跳只顯示取樣前1.5秒內是否收到任一指定車輛 CAN ID。
       離線資料可能補傳，收到心跳不等於現在在線。</p>
-      <table><tr><th>MAC</th><th>代碼</th><th>資料說明</th><th>開始／取樣時間</th>
+      <table><tr><th>MAC</th><th>車號</th><th>代碼</th><th>資料說明</th><th>開始／取樣時間</th>
       <th>次數或時間</th><th>狀態</th><th>km/h</th><th>最小跟車秒數</th>
       <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.4；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.1.5；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION

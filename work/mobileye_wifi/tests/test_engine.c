@@ -13,6 +13,11 @@ static void reset(void) {
 }
 static void feed(unsigned id,unsigned ms) {engine_feed(&e,(uint16_t)id,d,8,ms,0);}
 int main(void) {
+ reset();strcpy(e.config.vehicle_no,"OLD-1");d[4]=8;feed(0x700,100);
+ strcpy(e.config.vehicle_no,"NEW-2");feed(0x700,200);engine_flush(&e);
+ assert(!strcmp(output[0].vehicle_no,"OLD-1"));
+ assert(!strcmp(engine_state(&e,EV_HEARTBEAT,250,0).vehicle_no,"NEW-2"));
+ engine_tick(&e,4000,0);feed(0x700,4100);assert(!strcmp(e.tracker[EV_FCW].record.vehicle_no,"NEW-2"));
  reset();d[5]=4;feed(0x630,100);feed(0x630,600);
  assert(e.tracker[EV_PDZ_FRONT].record.id==1);
  assert(e.tracker[EV_PDZ_FRONT].record.active_ms==500);

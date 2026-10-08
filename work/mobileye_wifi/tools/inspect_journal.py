@@ -18,7 +18,8 @@ for off in range(0,len(data)-255,256):
     if d == b'\xff'*256:
         continue
     magic, crc, seq = struct.unpack_from('<IIQ',d)
-    if magic != 0xAD450101 or crc != (zlib.crc32(d[8:32]) ^ zlib.crc32(d[40:144])):
+    record_end = 184 if magic == 0xAD450102 else 144
+    if magic not in (0xAD450101, 0xAD450102) or crc != (zlib.crc32(d[8:32]) ^ zlib.crc32(d[40:record_end])):
         corrupt += 1
         continue
     valid += 1
@@ -31,6 +32,7 @@ for off in range(0,len(data)-255,256):
     source,threshold,speed,hw,min_hw = struct.unpack_from('<HHHHH',r,60)
     code,reason,closed,speed_valid,hw_valid,time_valid,can_mask,fault = r[70:78]
     row = dict(sequence=seq, event_id=f'{boot:016X}-{ident}', version=version,
+               vehicle_no=d[144:177].split(b'\0',1)[0].decode('utf-8',errors='replace') if magic==0xAD450102 else '',
                code=NAMES[code] if code < len(NAMES) else 'VEHICLE_STATE' if code == 64 else 'DEVICE_STATUS',
                source=f'0x{source:03X}', closed=bool(closed), reason=reason,
                start_uptime_ms=start,last_uptime_ms=last,

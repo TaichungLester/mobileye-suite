@@ -9,7 +9,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
-#define MAGIC 0xAD450101u
+#define MAGIC 0xAD450102u
+#define LEGACY_MAGIC 0xAD450101u
+_Static_assert(offsetof(event_record_t,vehicle_no)==104,"Legacy event prefix must remain compatible");
 #define SLOT_SIZE 256u
 #define SECTOR_SIZE 4096u
 #define PER_SECTOR 16u
@@ -47,6 +49,15 @@ static esp_err_t set_flags(uint32_t slot,uint8_t flags) {
 }
 // The CRC excludes the mutable ACK/live byte; immutable data is committed before magic.
 static uint32_t record_crc(const disk_record_t *d) { return crc32(&d->sequence,24)^crc32(&d->record,sizeof(d->record)); }
+static bool disk_valid(const disk_record_t *d) {
+ if(d->magic==MAGIC) return d->crc==record_crc(d) && memchr(d->record.vehicle_no,0,VEHICLE_NO_LEN)!=NULL;
+ return d->magic==LEGACY_MAGIC && d->crc==(crc32(&d->sequence,24)^crc32(&d->record,104));
+}
+static event_record_t disk_event(const disk_record_t *d) {
+ event_record_t r=d->record;
+ if(d->magic==LEGACY_MAGIC) memset(r.vehicle_no,0,sizeof(r.vehicle_no));
+ return r;
+}
 static void index_record(uint32_t slot,const disk_record_t *d) {
  index_data[slot]=(index_t){.sequence=d->sequence,.boot=d->record.boot_id,.age=d->age_ms,.epoch=d->written_epoch,
  .id=d->record.id,.version=d->record.version,.flags=d->flags,.code=d->record.code,.closed=d->record.closed,.occupied=1};
@@ -72,7 +83,7 @@ esp_err_t store_init(void) {
   bool erased=true; const uint8_t *bytes=(const uint8_t*)&d; for(size_t j=0;j<sizeof(d);j++) if(bytes[j]!=255) {erased=false;break;}
   if(erased) continue;
   index_data[i].occupied=1;
-  if(d.magic!=MAGIC||d.crc!=record_crc(&d)||!d.sequence) {stats.corrupt++;continue;}
+  if(!disk_valid(&d)||!d.sequence) {stats.corrupt++;continue;}
   index_record(i,&d);
   if(d.sequence>next_seq) {next_seq=d.sequence;head=(i+1)%capacity;}
   clock_age_floor(d.age_ms);
@@ -97,7 +108,7 @@ esp_err_t store_init(void) {
  free(hash);free(keys);
  // Previously ongoing events have no reliable cross-reboot continuity; finalize explicitly.
  for(uint32_t i=0;i<capacity;i++) if(live(&index_data[i])&&!index_data[i].closed) {
-  if(esp_partition_read(partition,i*SLOT_SIZE,&d,sizeof(d))==ESP_OK) {event_record_t r=d.record;r.closed=1;r.reason=END_REBOOT;r.version++; esp_err_t err=store_put(&r);if(err!=ESP_OK) return err;}
+  if(esp_partition_read(partition,i*SLOT_SIZE,&d,sizeof(d))==ESP_OK) {event_record_t r=disk_event(&d);r.closed=1;r.reason=END_REBOOT;r.version++; esp_err_t err=store_put(&r);if(err!=ESP_OK) return err;}
  }
  ESP_LOGI("store","8MiB journal: %lu slots; corrupt/torn=%lu",(unsigned long)capacity,(unsigned long)stats.corrupt);
  return ESP_OK;
@@ -165,13 +176,13 @@ size_t store_batch(unsigned endpoint,store_item_t *items,size_t max,uint64_t lim
  for(size_t j=0;j<count;j++) {
   disk_record_t d;esp_err_t err=esp_partition_read(partition,items[j].slot*SLOT_SIZE,&d,sizeof(d));
   if(err!=ESP_OK) {stats.write_errors++;count=j;break;}
-  if(d.magic!=MAGIC||d.crc!=record_crc(&d)) {
+  if(!disk_valid(&d)) {
    stats.corrupt++;
    index_t bad=index_data[items[j].slot];
    if(set_flags(items[j].slot,bad.flags&~LIVE)==ESP_OK) {account_drop(&bad);counters_save();}
    count=j;break;
   }
-  items[j].record=d.record;
+  items[j].record=disk_event(&d);
  }
  xSemaphoreGive(lock);return count;
 }

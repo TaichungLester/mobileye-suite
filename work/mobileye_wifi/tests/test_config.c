@@ -3,9 +3,10 @@
 #include "../main/config.c"
 static unsigned char saved[sizeof(app_config_t)];
 static bool exists,fail_save;
+static size_t saved_len=sizeof(saved);
 esp_err_t nvs_open(const char *name,int mode,nvs_handle_t *n) {(void)name;(void)mode;*n=1;return ESP_OK;}
-esp_err_t nvs_get_blob(nvs_handle_t n,const char *key,void *dst,size_t *len) {(void)n;(void)key;if(!exists)return ESP_ERR_NOT_FOUND;assert(*len==sizeof(saved));memcpy(dst,saved,sizeof(saved));return ESP_OK;}
-esp_err_t nvs_set_blob(nvs_handle_t n,const char *key,const void *src,size_t len) {(void)n;(void)key;if(fail_save)return ESP_FAIL;assert(len==sizeof(saved));memcpy(saved,src,len);exists=true;return ESP_OK;}
+esp_err_t nvs_get_blob(nvs_handle_t n,const char *key,void *dst,size_t *len) {(void)n;(void)key;if(!exists)return ESP_ERR_NOT_FOUND;assert(*len>=saved_len);memcpy(dst,saved,saved_len);*len=saved_len;return ESP_OK;}
+esp_err_t nvs_set_blob(nvs_handle_t n,const char *key,const void *src,size_t len) {(void)n;(void)key;if(fail_save)return ESP_FAIL;assert(len==sizeof(saved));memcpy(saved,src,len);saved_len=len;exists=true;return ESP_OK;}
 esp_err_t nvs_commit(nvs_handle_t n) {(void)n;return ESP_OK;}
 void nvs_close(nvs_handle_t n) {(void)n;}
 static esp_err_t apply(const char *text,bool remote) {cJSON *j=cJSON_Parse(text);assert(j);esp_err_t err=config_apply_json(j,remote);cJSON_Delete(j);return err;}
@@ -30,5 +31,15 @@ int main(void) {
  assert(config_get().version==4);assert(config_init()==ESP_OK);assert(strcmp(config_get().ssid,"vehicle")==0);
  cJSON *j=config_public_json();assert(!cJSON_HasObjectItem(j,"password"));cJSON_Delete(j);
  puts("PASS failed NVS write preserves running config / local credentials persist / no password echo");
+ saved_len=524;assert(config_init()==ESP_OK);assert(strcmp(config_get().ssid,"vehicle")==0);assert(!config_get().vehicle_no[0]);
+ assert(apply("{\"version\":5,\"vehicle_no\":\"ABC-1234\"}",true)==ESP_OK);
+ assert(config_init()==ESP_OK);assert(!strcmp(config_get().vehicle_no,"ABC-1234"));
+ assert(apply("{\"version\":5,\"vehicle_no\":\"OLD\"}",true)==ESP_OK);assert(!strcmp(config_get().vehicle_no,"ABC-1234"));
+ assert(apply("{\"version\":6,\"vehicle_no\":123}",true)==ESP_ERR_INVALID_ARG);
+ assert(apply("{\"version\":6,\"vehicle_no\":\"BAD\\nNO\"}",true)==ESP_ERR_INVALID_ARG);
+ assert(apply("{\"version\":6,\"vehicle_no\":\"123456789012345678901234567890123\"}",true)==ESP_ERR_INVALID_ARG);
+ assert(apply("{\"version\":6,\"heartbeat_interval_sec\":301}",true)==ESP_OK);assert(!strcmp(config_get().vehicle_no,"ABC-1234"));
+ assert(apply("{\"vehicle_no\":\"\"}",false)==ESP_OK);assert(!config_get().vehicle_no[0]);
+ puts("PASS legacy config migration / remote vehicle persist / stale version / invalid / omission / clear");
  puts("ALL CONFIG TESTS PASSED");return 0;
 }

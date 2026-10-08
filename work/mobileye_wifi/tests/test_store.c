@@ -28,6 +28,14 @@ static void reset(void) {memset(flash,255,sizeof(flash));memset(drops,0,12);fake
 static event_record_t record(uint32_t id,int code,bool closed) {event_record_t r={0};r.boot_id=42;r.id=id;r.code=(uint8_t)code;r.closed=closed;r.version=1;return r;}
 int main(void) {
  store_item_t batch[16],old[16];size_t n;
+ reset();disk_record_t legacy;memset(&legacy,255,sizeof(legacy));
+ legacy.magic=LEGACY_MAGIC;legacy.sequence=1;legacy.age_ms=fake_age;legacy.written_epoch=0;
+ event_record_t legacy_r=record(99,EV_FCW,true);memcpy(&legacy.record,&legacy_r,104);
+ legacy.crc=crc32(&legacy.sequence,24)^crc32(&legacy.record,104);memcpy(flash,&legacy,sizeof(legacy));
+ reboot();assert(stats.corrupt==0);assert(store_batch(0,batch,16,store_highwater())==1);assert(batch[0].record.vehicle_no[0]==0);
+ event_record_t named=record(100,EV_FCW,true);strcpy(named.vehicle_no,"ABC-1234");assert(store_put(&named)==ESP_OK);reboot();
+ assert(store_batch(0,batch,16,store_highwater())==2);assert(!strcmp(batch[1].record.vehicle_no,"ABC-1234"));
+ puts("PASS legacy journal and vehicle number survive reboot");
  reset();event_record_t r=record(1,EV_FCW,true);assert(store_put(&r)==ESP_OK);
  n=store_batch(0,batch,16,store_highwater());assert(n==1);assert(store_ack(0,batch,n)==ESP_OK);
  assert(store_batch(0,batch,16,store_highwater())==0);assert(store_batch(1,batch,16,store_highwater())==1);

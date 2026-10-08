@@ -23,6 +23,7 @@ static void values(event_engine_t *e,event_record_t *r,uint64_t now) {
 event_record_t engine_state(event_engine_t *e,uint8_t code,uint64_t now,int64_t epoch) {
  event_record_t r={0}; r.boot_id=e->boot_id; r.id=++e->next_id; r.version=1; r.code=code; r.closed=1;
  r.start_ms=r.last_ms=now; r.start_epoch_ms=r.last_epoch_ms=epoch; r.time_valid=epoch>0; r.config_version=e->config.config_version;
+ memcpy(r.vehicle_no,e->config.vehicle_no,sizeof(r.vehicle_no));
  values(e,&r,now); return r;
 }
 static bool emit(event_engine_t *e,event_tracker_t *t) {

@@ -19,6 +19,9 @@ vm.runInContext(script,context);
  assert.equal(elements.primary_url.value,cfg.primary_url);
  assert.equal(elements.secondary_url.value,cfg.secondary_url);
  assert.equal(elements.save_urls.disabled,false);
+ elements.vehicle_no.value=' ABC-1234 ';await elements.save_vehicle.onclick();
+ assert.deepEqual(requests.at(-1).body,{vehicle_no:'ABC-1234'});
+ requests=[];
  elements.primary_url.value='https://destination.example/api';
  elements.secondary_url.value=' https://office.example/ingest/fake-key ';
  await refresh(); // Poll status must not overwrite the user's partially edited fields.

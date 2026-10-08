@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#define VEHICLE_NO_LEN 33
 
 typedef enum {
  EV_HMW, EV_HEADWAY_LOW, EV_FCW, EV_UFCW, EV_LDW_LEFT, EV_LDW_RIGHT,
@@ -20,11 +21,13 @@ typedef struct {
  uint8_t can_valid_mask, fault_bits;
  uint32_t dropped_heartbeat, dropped_state, dropped_event, persistence_errors;
  uint32_t upload_interval_sec, heartbeat_interval_sec;
+ char vehicle_no[VEHICLE_NO_LEN];
 } event_record_t;
 typedef struct {
  uint32_t merge_ms, pdz_merge_ms, stale_ms, config_version;
  uint16_t threshold_ds;
  uint32_t enabled_mask;
+ char vehicle_no[VEHICLE_NO_LEN];
 } engine_config_t;
 typedef bool (*event_sink_t)(const event_record_t *record, void *context);
 typedef struct {

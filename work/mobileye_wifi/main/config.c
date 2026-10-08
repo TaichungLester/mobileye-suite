@@ -6,8 +6,14 @@
 #include "freertos/semphr.h"
 static app_config_t current;
 static SemaphoreHandle_t lock;
+_Static_assert(offsetof(app_config_t,vehicle_no)==524,"Legacy config prefix must remain compatible");
+static bool vehicle_valid(const char *s) {
+ size_t n=strnlen(s,VEHICLE_NO_LEN);if(n>=VEHICLE_NO_LEN) return false;
+ for(size_t i=0;i<n;i++) if((unsigned char)s[i]<32 || (unsigned char)s[i]==127) return false;
+ return true;
+}
 static bool valid(const app_config_t *c) {
- return c->schema==CONFIG_SCHEMA && c->upload_interval_sec>=5 && c->upload_interval_sec<=3600 &&
+ return c->schema==CONFIG_SCHEMA && vehicle_valid(c->vehicle_no) && c->upload_interval_sec>=5 && c->upload_interval_sec<=3600 &&
  c->state_interval_sec>=5 && c->state_interval_sec<=3600 && c->heartbeat_interval_sec>=30 && c->heartbeat_interval_sec<=3600 &&
  c->poll_interval_sec>=30 && c->poll_interval_sec<=3600 && c->merge_ms>=100 && c->merge_ms<=10000 &&
  c->pdz_merge_ms>=100 && c->pdz_merge_ms<=3000 && c->threshold_ds>=1 && c->threshold_ds<=99 &&
@@ -25,8 +31,8 @@ esp_err_t config_init(void) {
  strcpy(current.endpoint[0],"https://www.csbus.com.tw/Api_Adas_ScheTime.aspx");
  strcpy(current.endpoint[1],"https://www.matificial.com/Api_Adas_ScheTime.aspx");
  nvs_handle_t n; esp_err_t err=nvs_open("adas_cfg",NVS_READWRITE,&n); if(err!=ESP_OK) return err;
- app_config_t saved; size_t len=sizeof(saved); err=nvs_get_blob(n,"config",&saved,&len);
- if(err==ESP_OK && len==sizeof(saved) && valid(&saved)) current=saved;
+ app_config_t saved={0}; size_t len=sizeof(saved); err=nvs_get_blob(n,"config",&saved,&len);
+ if(err==ESP_OK && (len==sizeof(saved)||len==offsetof(app_config_t,vehicle_no)) && valid(&saved)) current=saved;
  nvs_close(n); return ESP_OK;
 }
 app_config_t config_get(void) { xSemaphoreTake(lock,portMAX_DELAY); app_config_t c=current; xSemaphoreGive(lock); return c; }
@@ -46,6 +52,7 @@ esp_err_t config_apply_json(const cJSON *o,bool remote) {
  uint32_t incoming=0;
  if(!integer(o,"version",&incoming) || (remote && !incoming)) goto invalid;
  if(remote && incoming<=current.version) { xSemaphoreGive(lock); return ESP_OK; }
+ if(!string(o,"vehicle_no",c.vehicle_no,sizeof(c.vehicle_no))) goto invalid;
  if(!integer(o,"upload_interval_sec",&c.upload_interval_sec)||!integer(o,"state_interval_sec",&c.state_interval_sec)||
  !integer(o,"heartbeat_interval_sec",&c.heartbeat_interval_sec)||!integer(o,"config_poll_interval_sec",&c.poll_interval_sec)||
  !integer(o,"merge_ms",&c.merge_ms)||!integer(o,"pdz_merge_ms",&c.pdz_merge_ms)||!integer(o,"enabled_mask",&c.enabled_mask)) goto invalid;
@@ -65,10 +72,14 @@ esp_err_t config_apply_json(const cJSON *o,bool remote) {
  xSemaphoreGive(lock); return err;
 invalid: xSemaphoreGive(lock); return ESP_ERR_INVALID_ARG;
 }
-engine_config_t config_engine(const app_config_t *c) { return (engine_config_t){.merge_ms=c->merge_ms,.pdz_merge_ms=c->pdz_merge_ms,.stale_ms=1500,.threshold_ds=c->threshold_ds,.config_version=c->version,.enabled_mask=c->enabled_mask}; }
+engine_config_t config_engine(const app_config_t *c) {
+ engine_config_t ec={.merge_ms=c->merge_ms,.pdz_merge_ms=c->pdz_merge_ms,.stale_ms=1500,.threshold_ds=c->threshold_ds,.config_version=c->version,.enabled_mask=c->enabled_mask};
+ memcpy(ec.vehicle_no,c->vehicle_no,sizeof(ec.vehicle_no));return ec;
+}
 cJSON *config_public_json(void) {
  app_config_t c=config_get(); cJSON *j=cJSON_CreateObject();
  cJSON_AddNumberToObject(j,"version",c.version); cJSON_AddStringToObject(j,"ssid",c.ssid);
+ cJSON_AddStringToObject(j,"vehicle_no",c.vehicle_no);
  cJSON_AddBoolToObject(j,"password_saved",strlen(c.password)>0); cJSON_AddBoolToObject(j,"upload_enabled",c.upload_enabled);
  cJSON_AddStringToObject(j,"primary_url",c.endpoint[0]); cJSON_AddStringToObject(j,"secondary_url",c.endpoint[1]);
  cJSON_AddNumberToObject(j,"upload_interval_sec",c.upload_interval_sec); cJSON_AddNumberToObject(j,"state_interval_sec",c.state_interval_sec);
