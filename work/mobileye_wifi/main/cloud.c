@@ -5,6 +5,7 @@
 #include "record_store.h"
 #include "status_led.h"
 #include "event_metrics.h"
+#include "live_buffer.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,18 +15,24 @@
 #include "esp_log.h"
 #include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #define RESPONSE_MAX 4096
-static QueueHandle_t input;
-static atomic_uint enqueue_errors;
+static SemaphoreHandle_t buffer_lock;
+static live_buffer_t pending;
 typedef struct {char text[RESPONSE_MAX+1];size_t length;bool overflow;} response_t;
-uint32_t cloud_enqueue_errors(void) {return atomic_load(&enqueue_errors);}
-bool cloud_enqueue(const event_record_t *r,void *ctx) {(void)ctx;if(xQueueSend(input,r,0)==pdTRUE) return true;atomic_fetch_add(&enqueue_errors,1);return false;}
-static void disk_task(void *arg) {
- (void)arg;event_record_t r;
- for(;;) if(xQueueReceive(input,&r,pdMS_TO_TICKS(1000))==pdTRUE) {
-  while(store_put(&r)!=ESP_OK) {ESP_LOGE("store","Record write failed; preserving queued record and retrying");vTaskDelay(pdMS_TO_TICKS(1000));}
- }
+uint32_t cloud_enqueue_errors(void) {return 0;}
+store_stats_t cloud_live_stats(void) {
+ store_stats_t s={0};if(!buffer_lock) return s;
+ xSemaphoreTake(buffer_lock,portMAX_DELAY);
+ s.pending[0]=s.pending[1]=s.used=pending.count;s.capacity=LIVE_CAPACITY;
+ memcpy(s.dropped,pending.dropped,sizeof(s.dropped));xSemaphoreGive(buffer_lock);return s;
+}
+bool cloud_enqueue(const event_record_t *r,void *ctx) {
+ (void)ctx;app_config_t c=config_get();xSemaphoreTake(buffer_lock,portMAX_DELAY);
+ live_add(&pending,r,network_connected()&&c.upload_enabled,network_generation());
+ xSemaphoreGive(buffer_lock);
+ // Discarded records are consumed, not retained by the engine for retry.
+ return true;
 }
 static void timestamp(cJSON *j,const char *key,int64_t value,bool valid) {
  if(valid&&value>0) cJSON_AddNumberToObject(j,key,(double)value);else cJSON_AddNullToObject(j,key);
@@ -70,12 +77,12 @@ static esp_err_t http_event(esp_http_client_event_t *evt) {
  }
  return ESP_OK;
 }
-static bool post(unsigned endpoint,const app_config_t *cfg,const store_item_t *items,size_t count,bool poll) {
+static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t *items,size_t count,bool poll) {
  cJSON *root=cJSON_CreateObject();if(!root) return false;
  cJSON_AddStringToObject(root,"schema_version","adas.v1");cJSON_AddStringToObject(root,"mac",network_mac());
  cJSON_AddStringToObject(root,"message_type",poll?"config_poll":"batch");cJSON_AddNumberToObject(root,"config_version",cfg->version);
  int64_t epoch=clock_epoch_ms();timestamp(root,"sent_time_ms",epoch,epoch>0);
- cJSON *records=cJSON_AddArrayToObject(root,"data");for(size_t i=0;i<count;i++) cJSON_AddItemToArray(records,record_json(&items[i].record));
+ cJSON *records=cJSON_AddArrayToObject(root,"data");for(size_t i=0;i<count;i++) cJSON_AddItemToArray(records,record_json(&items[i]));
  char *json=cJSON_PrintUnformatted(root);cJSON_Delete(root);if(!json) return false;
  response_t *response=calloc(1,sizeof(*response));if(!response) {free(json);return false;}
  esp_http_client_config_t h={.url=cfg->endpoint[endpoint],.method=HTTP_METHOD_POST,.timeout_ms=8000,.crt_bundle_attach=esp_crt_bundle_attach,
@@ -87,7 +94,6 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const store_item_t *i
  bool success=err==ESP_OK&&status==200;
  status_led_upload_end(success);
  if(success) {
-  if(count && store_ack(endpoint,items,count)!=ESP_OK) ESP_LOGW("cloud","ACK could not persist, duplicate retry is possible");
   // Only the primary site may update settings; ignore secondary configuration.
   if(endpoint==0&&!response->overflow&&response->length) {
    cJSON *j=cJSON_ParseWithLength(response->text,response->length+1);const cJSON *config=cJSON_GetObjectItemCaseSensitive(j,"config");
@@ -95,36 +101,46 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const store_item_t *i
    cJSON_Delete(j);
   }
  }
- ESP_LOGI("cloud","site=%u records=%u HTTP=%d result=%s",endpoint,(unsigned)count,status,success?"accepted":esp_err_to_name(err));
+ ESP_LOGI("cloud","site=%u records=%u HTTP=%d result=%s transport=%s",endpoint,(unsigned)count,status,success?"accepted":"failed-dropped",esp_err_to_name(err));
  esp_http_client_cleanup(client);free(response);free(json);return success;
+}
+typedef struct {const app_config_t *cfg;uint32_t generation;uint64_t *poll_due;} live_send_context_t;
+static bool send_allowed(void *ctx) {
+ live_send_context_t *s=ctx;
+ return network_connected()&&network_generation()==s->generation&&config_get().upload_enabled;
+}
+static bool send_once(unsigned site,const event_record_t *r,size_t n,void *ctx) {
+ live_send_context_t *s=ctx;bool ok=post(site,s->cfg,r,n,false);
+ if(site==0) *s->poll_due=clock_mono_ms()+s->cfg->poll_interval_sec*1000ULL;
+ return ok;
 }
 static void cloud_task(void *arg) {
  (void)arg;app_config_t initial=config_get();uint64_t now0=clock_mono_ms();
- uint64_t next[2]={0,0},window[2]={now0+initial.upload_interval_sec*1000ULL+200,now0+initial.upload_interval_sec*1000ULL+200};
- uint64_t limit[2]={0,0},poll_due=now0+initial.poll_interval_sec*1000ULL,maintenance_due=0;
- uint32_t backoff[2]={5,5},version=initial.version;bool draining[2]={false,false};
- store_item_t *items=calloc(STORE_BATCH_MAX,sizeof(*items));if(!items) {vTaskDelete(NULL);return;}
+ uint64_t window=now0+initial.upload_interval_sec*1000ULL+200;
+ uint64_t poll_due=now0+initial.poll_interval_sec*1000ULL,maintenance_due=0;
+ uint32_t version=initial.version;
+ event_record_t *items=calloc(LIVE_CAPACITY,sizeof(*items));if(!items) {vTaskDelete(NULL);return;}
  for(;;) {
   uint64_t now=clock_mono_ms();app_config_t cfg=config_get();
-  if(version!=cfg.version) {version=cfg.version;for(int i=0;i<2;i++) window[i]=now+cfg.upload_interval_sec*1000ULL+200;poll_due=now+cfg.poll_interval_sec*1000ULL;}
-  if(now>=maintenance_due) {store_expire();clock_checkpoint();maintenance_due=now+60000;}
-  if(network_connected()&&cfg.upload_enabled) {
-   for(unsigned site=0;site<2;site++) {
-    if(now<next[site]) continue;
-    if(now>=window[site]) {limit[site]=store_highwater();draining[site]=true;window[site]=now+cfg.upload_interval_sec*1000ULL;}
-    size_t count=draining[site]?store_batch(site,items,STORE_BATCH_MAX,limit[site]):0;
-    if(!count) draining[site]=false;
-    bool poll=site==0&&!count&&now>=poll_due;
-    if(!count&&!poll) {next[site]=now+500;continue;}
-    if(post(site,&cfg,items,count,poll)) {backoff[site]=5;next[site]=clock_mono_ms()+1000;if(site==0) poll_due=clock_mono_ms()+cfg.poll_interval_sec*1000ULL;}
-    else {next[site]=clock_mono_ms()+backoff[site]*1000ULL;if(backoff[site]<300) {backoff[site]*=2;if(backoff[site]>300) backoff[site]=300;}}
-   }
+  if(version!=cfg.version) {version=cfg.version;window=now+cfg.upload_interval_sec*1000ULL+200;poll_due=now+cfg.poll_interval_sec*1000ULL;}
+  if(now>=maintenance_due) {clock_checkpoint();maintenance_due=now+60000;}
+  bool online=network_connected()&&cfg.upload_enabled;uint32_t generation=network_generation();
+  xSemaphoreTake(buffer_lock,portMAX_DELAY);live_sync(&pending,generation,online);xSemaphoreGive(buffer_lock);
+  if(!online) {window=now+cfg.upload_interval_sec*1000ULL+200;poll_due=now+cfg.poll_interval_sec*1000ULL;}
+  else if(now>=window) {
+   xSemaphoreTake(buffer_lock,portMAX_DELAY);size_t count=live_take(&pending,items);xSemaphoreGive(buffer_lock);
+   window=now+cfg.upload_interval_sec*1000ULL;
+   // Consume first. Exactly one application-level attempt per site per batch.
+   live_send_context_t sending={&cfg,generation,&poll_due};
+   live_dispatch(items,count,send_allowed,send_once,&sending);
+  } else if(now>=poll_due) {
+   post(0,&cfg,NULL,0,true);
+   poll_due=clock_mono_ms()+cfg.poll_interval_sec*1000ULL;
   }
   vTaskDelay(pdMS_TO_TICKS(500));
  }
 }
 esp_err_t cloud_init(void) {
- input=xQueueCreate(64,sizeof(event_record_t));if(!input) return ESP_ERR_NO_MEM;
- if(xTaskCreate(disk_task,"record_writer",4096,NULL,5,NULL)!=pdPASS) return ESP_ERR_NO_MEM;
+ buffer_lock=xSemaphoreCreateMutex();if(!buffer_lock) return ESP_ERR_NO_MEM;
  return xTaskCreate(cloud_task,"cloud",16384,NULL,3,NULL)==pdPASS?ESP_OK:ESP_ERR_NO_MEM;
 }

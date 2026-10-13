@@ -2,6 +2,7 @@
 #include "config.h"
 #include "clock_service.h"
 #include "record_store.h"
+#include "cloud.h"
 #include "ap_access.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,7 @@ static QueueHandle_t commands;
 static esp_netif_t *ap_netif;
 static char mac_string[18],ap_name[20],token[17];
 static atomic_bool setup_mode;
+static atomic_uint link_generation;
 static atomic_bool candidate_active;
 static atomic_bool scanning;
 static uint64_t candidate_started;
@@ -35,12 +37,13 @@ static void connect_configured(void) {
  if(!scanning && esp_wifi_get_config(WIFI_IF_STA,&c)==ESP_OK && c.sta.ssid[0]) esp_wifi_connect();
 }
 bool network_connected(void) {return (xEventGroupGetBits(events)&CONNECTED)!=0;}
+uint32_t network_generation(void) {return atomic_load(&link_generation);}
 const char *network_mac(void) {return mac_string;}
 const char *network_ap_name(void) {return ap_name;}
 static void wifi_event(void *ctx,esp_event_base_t base,int32_t id,void *data) {
  (void)ctx;(void)data;
  if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_START) connect_configured();
- if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_DISCONNECTED) {xEventGroupClearBits(events,CONNECTED);connect_configured();}
+ if(base==WIFI_EVENT&&id==WIFI_EVENT_STA_DISCONNECTED) {xEventGroupClearBits(events,CONNECTED);atomic_fetch_add(&link_generation,1);connect_configured();}
  if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP) {xEventGroupSetBits(events,CONNECTED);clock_start_sntp();}
 }
 static void enable_ap(void) {
@@ -98,7 +101,7 @@ static esp_err_t get_config(httpd_req_t *req) {
  cJSON_AddBoolToObject(j,"connected",network_connected());cJSON_AddBoolToObject(j,"testing",candidate_active);
  cJSON_AddStringToObject(j,"wifi_test_result",candidate_result==ESP_OK?"saved":candidate_result==ESP_ERR_TIMEOUT?"failed":"idle");
  cJSON_AddBoolToObject(j,"time_valid",clock_epoch_ms()>0);
- store_stats_t s=store_stats();cJSON_AddNumberToObject(j,"pending_primary",s.pending[0]);cJSON_AddNumberToObject(j,"pending_secondary",s.pending[1]);
+ store_stats_t s=cloud_live_stats();cJSON_AddNumberToObject(j,"pending_primary",s.pending[0]);cJSON_AddNumberToObject(j,"pending_secondary",s.pending[1]);
  return json_response(req,j);
 }
 static esp_err_t scan(httpd_req_t *req) {

@@ -1,4 +1,5 @@
 #include "event_engine.h"
+#include <string.h>
 #include "config.h"
 #include "record_store.h"
 #include "clock_service.h"
@@ -16,7 +17,7 @@ static event_engine_t engine;
 void app_main(void) {
  esp_err_t err=nvs_flash_init();
  // Do not silently erase credentials or settings if NVS is incompatible/full.
- ESP_ERROR_CHECK(err);ESP_ERROR_CHECK(status_led_init());ESP_ERROR_CHECK(config_init());ESP_ERROR_CHECK(clock_init());ESP_ERROR_CHECK(store_init());
+ ESP_ERROR_CHECK(err);ESP_ERROR_CHECK(status_led_init());ESP_ERROR_CHECK(config_init());ESP_ERROR_CHECK(clock_init());
  ESP_ERROR_CHECK(network_init());ESP_ERROR_CHECK(cloud_init());
  app_config_t c=config_get();engine_config_t ec=config_engine(&c);
  uint64_t boot=((uint64_t)esp_random()<<32)|esp_random();engine_init(&engine,boot,&ec,cloud_enqueue,NULL);
@@ -29,7 +30,13 @@ void app_main(void) {
  uint64_t flush_due=clock_mono_ms()+c.upload_interval_sec*1000ULL;
  uint64_t heartbeat_due=clock_mono_ms()+c.heartbeat_interval_sec*1000ULL;
  uint32_t version=c.version;
+ uint32_t generation=network_generation();bool was_online=network_connected()&&c.upload_enabled;
+ ESP_LOGI("mobileye","Live-only: no Flash event storage, offline upload or failed-request retry");
  for(;;) {
+  c=config_get();bool online=network_connected()&&c.upload_enabled;uint32_t gen=network_generation();
+  if(gen!=generation||online!=was_online) {
+   memset(engine.tracker,0,sizeof(engine.tracker));generation=gen;was_online=online;
+  }
   twai_message_t m;if(twai_receive(&m,pdMS_TO_TICKS(20))==ESP_OK && !m.extd&&!m.rtr)
    engine_feed(&engine,m.identifier,m.data,m.data_length_code,clock_mono_ms(),clock_epoch_ms());
   uint64_t now=clock_mono_ms();int64_t epoch=clock_epoch_ms();engine_tick(&engine,now,epoch);
@@ -39,11 +46,11 @@ void app_main(void) {
   }
   if(now>=flush_due) {engine_flush(&engine);flush_due=now+c.upload_interval_sec*1000ULL;}
   if(now>=heartbeat_due) {
-   event_record_t r=engine_state(&engine,EV_HEARTBEAT,now,epoch);store_stats_t s=store_stats();
+   event_record_t r=engine_state(&engine,EV_HEARTBEAT,now,epoch);store_stats_t s=cloud_live_stats();
    r.dropped_heartbeat=s.dropped[0];r.dropped_state=s.dropped[1];r.dropped_event=s.dropped[2];r.persistence_errors=s.write_errors+cloud_enqueue_errors();
    r.upload_interval_sec=c.upload_interval_sec;r.heartbeat_interval_sec=c.heartbeat_interval_sec;
    cloud_enqueue(&r,NULL);heartbeat_due=now+c.heartbeat_interval_sec*1000ULL;
-   ESP_LOGI("mobileye","heartbeat: pending=%lu/%lu used=%lu/%lu",(unsigned long)s.pending[0],(unsigned long)s.pending[1],(unsigned long)s.used,(unsigned long)s.capacity);
+   ESP_LOGI("mobileye","heartbeat: RAM pending=%lu/%lu used=%lu/%lu",(unsigned long)s.pending[0],(unsigned long)s.pending[1],(unsigned long)s.used,(unsigned long)s.capacity);
   }
   uint32_t alerts;if(twai_read_alerts(&alerts,0)==ESP_OK) {
    if(alerts&TWAI_ALERT_BUS_OFF) {ESP_LOGW("mobileye","CAN bus-off; initiating recovery");twai_initiate_recovery();}
