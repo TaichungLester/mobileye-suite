@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.7'
+VERSION = '0.2.0'
 HEADWAY_MIN_ACTIVE_SEC = 2.0
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
@@ -73,6 +73,8 @@ def validate_remote_config(config):
     return config
 
 def validate(payload, allowed):
+    if isinstance(payload,dict) and payload.get('schema_version')=='adas.v2':
+        return validate_compact(payload,allowed)
     if not isinstance(payload, dict) or payload.get('schema_version') != 'adas.v1':
         raise ValueError('schema_version must be adas.v1')
     mac = payload.get('mac')
@@ -114,6 +116,37 @@ def validate(payload, allowed):
                     raise ValueError('invalid duration')
     return mac, kind, records
 
+def validate_compact(payload, allowed):
+    mac=payload.get('mac');records=payload.get('data');sample=payload.get('sample')
+    if not isinstance(mac,str) or not MAC_RE.fullmatch(mac) or mac not in allowed:
+        raise ValueError('MAC not allowed')
+    if payload.get('message_type')!='batch' or not isinstance(records,list) or len(records)>16 or not integer(payload.get('config_version'),1):
+        raise ValueError('invalid compact batch')
+    t=payload.get('sample_time_ms')
+    if t is not None and not integer(t,1):raise ValueError('invalid sample time')
+    if not isinstance(sample,dict):raise ValueError('sample required')
+    for key in ('speed_kph','headway_sec','estimated_distance_m'):
+        if key not in sample:raise ValueError('missing sample value')
+        v=sample[key]
+        if v is not None and (type(v) not in (int,float) or not math.isfinite(v) or v<0):raise ValueError('invalid sample value')
+    if not integer(sample.get('fault_bits')):raise ValueError('invalid fault bits')
+    for r in records:
+        if not isinstance(r,dict) or r.get('code') not in CODES-{'VEHICLE_STATE'}:raise ValueError('invalid code')
+        for key in ('start_time_ms','last_seen_time_ms','end_time_ms'):
+            v=r.get(key)
+            if v is not None and not integer(v,1):raise ValueError('invalid event time')
+        if 'start_time_ms' not in r:raise ValueError('missing event time')
+        if r['code']=='DEVICE_STATUS':
+            if type(r.get('can_received')) is not bool:raise ValueError('invalid CAN status')
+            continue
+        if type(r.get('ongoing')) is not bool:raise ValueError('ongoing required')
+        if r['code'] in COUNT_CODES and (type(r.get('count')) is not int or r['count']!=1):raise ValueError('invalid count')
+        if r['code'] in DURATION_CODES:
+            for key in ('duration_sec','active_duration_sec'):
+                v=r.get(key)
+                if type(v) not in (int,float) or not math.isfinite(v) or v<0:raise ValueError('invalid duration')
+    return mac,'batch',records
+
 class Store:
     def __init__(self, path):
         self.path = str(path)
@@ -133,6 +166,9 @@ class Store:
               CREATE INDEX IF NOT EXISTS receipt_mac_time ON receipts(mac,received_ms);
               CREATE TABLE IF NOT EXISTS remote_settings (
                 mac TEXT PRIMARY KEY, version INTEGER NOT NULL, body TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS samples (
+                mac TEXT NOT NULL, sample_key TEXT NOT NULL, received_ms INTEGER NOT NULL,
+                sample_time_ms INTEGER, body TEXT NOT NULL, PRIMARY KEY(mac,sample_key));
             ''')
 
     @contextlib.contextmanager
@@ -153,7 +189,21 @@ class Store:
             result = c.execute('INSERT INTO receipts(received_ms,mac,kind,record_count,payload) VALUES(?,?,?,?,?)',
                                (received, mac, kind, len(records), raw))
             ident = result.lastrowid
-            for r in records:
+            compact=payload.get('schema_version')=='adas.v2'
+            if compact:
+                t=payload.get('sample_time_ms');key=str(t) if t is not None else 'receipt-'+str(ident)
+                c.execute('INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?)',
+                          (mac,key,received,t,json.dumps(payload['sample'],allow_nan=False)))
+            for index,raw_record in enumerate(records):
+                r=dict(raw_record)
+                if compact:
+                    start=r.get('start_time_ms')
+                    # Unknown event time cannot be reliably merged without an ID.
+                    r['event_id']=mac+'-V2-'+r['code']+'-'+(str(start) if start is not None else 'R'+str(ident)+'-'+str(index))
+                    r['version']=payload.get('sample_time_ms') or received
+                    r['time_valid']=start is not None
+                    r['measurement_type']='count' if r['code'] in COUNT_CODES else 'duration' if r['code'] in DURATION_CODES else None
+                    r['_sample_time_ms']=payload.get('sample_time_ms');r['_sample']=payload['sample']
                 c.execute('''INSERT INTO events VALUES(?,?,?,?,?,?,?)
                   ON CONFLICT(mac,event_id) DO UPDATE SET version=excluded.version,
                   code=excluded.code,updated_ms=excluded.updated_ms,body=excluded.body
@@ -176,8 +226,9 @@ class Store:
                 total = headway.setdefault(row['mac'], {'mac':row['mac'], 'count':0})
                 if headway_classification(json.loads(row['body']))[1]:
                     total['count'] += 1
+            samples=[dict(r) for r in c.execute('SELECT * FROM samples ORDER BY received_ms DESC LIMIT 20')]
         return {'devices': devices, 'counts': counts, 'events': events,
-                'headway_counts': list(headway.values())}
+                'headway_counts': list(headway.values()),'samples':samples}
 
     def latest_receipt(self):
         with self.connection() as c:
@@ -247,6 +298,11 @@ def page(store):
     headway_counts = ''.join('<tr><td>'+esc(r['mac'])+'</td><td>'+str(r['count'])+'</td></tr>'
                             for r in snapshot['headway_counts'])
     rows = []
+    sample_rows=[]
+    for r in snapshot['samples']:
+        body=json.loads(r['body'])
+        values=(r['mac'],display_time(r['sample_time_ms']),body.get('speed_kph'),body.get('headway_sec'),body.get('estimated_distance_m'),body.get('fault_bits'))
+        sample_rows.append('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in values)+'</tr>')
     for r in snapshot['events']:
         body = json.loads(r['body'])
         occurred = body.get('start_time_ms') if body.get('time_valid') else r['first_received_ms']
@@ -256,7 +312,7 @@ def page(store):
         if r['code'] == 'DEVICE_STATUS':
             name = '設備心跳'
             mask = body.get('can_valid_mask')
-            status = ('有收到車輛 CAN' if mask else '未收到車輛 CAN') if type(mask) is int and 0 <= mask <= 31 else 'CAN 狀態未知'
+            status = ('有收到車輛 CAN' if body['can_received'] else '未收到車輛 CAN') if type(body.get('can_received')) is bool else (('有收到車輛 CAN' if mask else '未收到車輛 CAN') if type(mask) is int and 0 <= mask <= 31 else 'CAN 狀態未知')
         else:
             name = '警報事件'
             status = '持續中' if body.get('ongoing') else ('已結束' if 'ongoing' in body else '狀態未知')
@@ -264,10 +320,11 @@ def page(store):
                 name = headway_classification(body)[0]
                 active = body.get('active_duration_sec')
                 value = str(active)+' 秒（有效累計）' if type(active) in (int, float) else '—'
-        values = (r['mac'], body.get('vehicle_no') or None, r['code'], name, display_time(occurred)+' '+origin, value, status,
-                  body.get('speed_kph') if r['code'] != 'DEVICE_STATUS' else None,
+        values = (r['mac'], body.get('vehicle_no') or None, r['code'], name, display_time(occurred)+' '+origin,
+                  display_time(body['_sample_time_ms']) if '_sample_time_ms' in body else '—',value, status,
+                  body.get('_sample',{}).get('speed_kph',body.get('speed_kph')) if r['code'] != 'DEVICE_STATUS' else None,
                   body.get('min_headway_sec') if r['code'] != 'DEVICE_STATUS' else None,
-                  r['version'], r['event_id'])
+                  r['version'] if '_sample' not in body else '—', r['event_id'] if '_sample' not in body else '—')
         rows.append('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in values)+'</tr>')
     return ('''<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -279,14 +336,16 @@ def page(store):
       — 表示無有效資料或不適用，不是零。沒有另行改動設備設定。</p>
       <h2>設備最後收件</h2><table><tr><th>MAC</th><th>最後收件</th><th>批次含重送</th>
       <th>原始筆數含版本與重送</th></tr>'''+devices+'''</table>
+      <h2>最近20筆當下車況取樣</h2><p>車距為估算值；空值不是零。取樣時間與警報開始時間分開。</p>
+      <table><tr><th>MAC</th><th>取樣時間</th><th>km/h</th><th>跟車秒數</th><th>估算距離 m</th><th>故障碼</th></tr>'''+''.join(sample_rows)+'''</table>
       <h2>最近100筆警報與設備心跳</h2>
       <p>心跳只顯示取樣前1.5秒內是否收到任一指定車輛 CAN ID。
       離線資料可能補傳，收到心跳不等於現在在線。</p>
-      <table><tr><th>MAC</th><th>車號</th><th>代碼</th><th>資料說明</th><th>開始／取樣時間</th>
-      <th>次數或時間</th><th>狀態</th><th>km/h</th><th>最小跟車秒數</th>
+      <table><tr><th>MAC</th><th>車號 舊版</th><th>代碼</th><th>資料說明</th><th>事件開始／心跳時間</th><th>取樣時間 新版</th>
+      <th>次數或時間</th><th>狀態</th><th>取樣 km/h 新版</th><th>最小跟車秒數</th>
       <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.7；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.2.0；v2未校時事件無ID，無法可靠去重；取樣車速不是警報開始時車速。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION

@@ -27,8 +27,7 @@ void app_main(void) {
  twai_timing_config_t t=TWAI_TIMING_CONFIG_500KBITS();twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
  ESP_ERROR_CHECK(twai_driver_install(&g,&t,&f));ESP_ERROR_CHECK(twai_start());
  ESP_LOGI("mobileye","Waveshare CAN 500K TX=15 RX=16; MAC=%s",network_mac());
- uint32_t flush_sec=c.upload_interval_sec<c.secondary_upload_interval_sec?c.upload_interval_sec:c.secondary_upload_interval_sec;
- uint64_t flush_due=clock_mono_ms()+flush_sec*1000ULL;
+ uint64_t flush_due=clock_mono_ms()+100;
  uint64_t heartbeat_due=clock_mono_ms()+c.heartbeat_interval_sec*1000ULL;
  uint32_t version=c.version;
  uint32_t generation=network_generation();bool was_online=network_connected()&&c.upload_enabled;
@@ -43,10 +42,10 @@ void app_main(void) {
   uint64_t now=clock_mono_ms();int64_t epoch=clock_epoch_ms();engine_tick(&engine,now,epoch);
   c=config_get();if(c.version!=version) {
    engine.config=config_engine(&c);version=c.version;
-   flush_sec=c.upload_interval_sec<c.secondary_upload_interval_sec?c.upload_interval_sec:c.secondary_upload_interval_sec;
-   flush_due=now+flush_sec*1000ULL;heartbeat_due=now+c.heartbeat_interval_sec*1000ULL;
+   heartbeat_due=now+c.heartbeat_interval_sec*1000ULL;
   }
-  if(now>=flush_due) {engine_flush(&engine);flush_due=now+flush_sec*1000ULL;}
+  event_record_t sample=engine_state(&engine,EV_STATE,now,epoch);cloud_update_sample(&sample);
+  if(now>=flush_due) {engine_flush(&engine);flush_due=now+100;}
   if(now>=heartbeat_due) {
    event_record_t r=engine_state(&engine,EV_HEARTBEAT,now,epoch);store_stats_t s=cloud_live_stats();
    r.dropped_heartbeat=s.dropped[0];r.dropped_state=s.dropped[1];r.dropped_event=s.dropped[2];r.persistence_errors=s.write_errors+cloud_enqueue_errors();

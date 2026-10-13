@@ -5,6 +5,7 @@
 #include "record_store.h"
 #include "status_led.h"
 #include "event_metrics.h"
+#include "compact_json.h"
 #include "live_buffer.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -20,8 +21,13 @@
 #define RESPONSE_MAX 4096
 static SemaphoreHandle_t buffer_lock;
 static live_buffer_t *pending;
+static event_record_t latest_sample;
+static uint32_t sample_generation;
 typedef struct {char text[RESPONSE_MAX+1];size_t length;bool overflow;} response_t;
 uint32_t cloud_enqueue_errors(void) {return 0;}
+void cloud_update_sample(const event_record_t *r) {
+ xSemaphoreTake(buffer_lock,portMAX_DELAY);latest_sample=*r;sample_generation=network_generation();xSemaphoreGive(buffer_lock);
+}
 store_stats_t cloud_live_stats(void) {
  store_stats_t s={0};if(!buffer_lock) return s;
  xSemaphoreTake(buffer_lock,portMAX_DELAY);
@@ -37,41 +43,6 @@ bool cloud_enqueue(const event_record_t *r,void *ctx) {
  // Discarded records are consumed, not retained by the engine for retry.
  return true;
 }
-static void timestamp(cJSON *j,const char *key,int64_t value,bool valid) {
- if(valid&&value>0) cJSON_AddNumberToObject(j,key,(double)value);else cJSON_AddNullToObject(j,key);
-}
-static cJSON *record_json(const event_record_t *r) {
- cJSON *j=cJSON_CreateObject();char id[64];
- snprintf(id,sizeof(id),"%s-%016llX-%lu",network_mac(),(unsigned long long)r->boot_id,(unsigned long)r->id);
- cJSON_AddStringToObject(j,"event_id",id);cJSON_AddNumberToObject(j,"version",r->version);cJSON_AddStringToObject(j,"code",event_code_name(r->code));
- cJSON_AddNumberToObject(j,"config_version",r->config_version);cJSON_AddBoolToObject(j,"time_valid",r->time_valid);
- cJSON_AddStringToObject(j,"vehicle_no",r->vehicle_no);
- cJSON_AddStringToObject(j,"time_source",r->time_valid?"device":"server_received_time");
- timestamp(j,"start_time_ms",r->start_epoch_ms,r->time_valid);timestamp(j,"last_seen_time_ms",r->last_epoch_ms,r->time_valid);
- if(r->code<EV_COUNT) {
-  char source[12];snprintf(source,sizeof(source),"0x%03X",r->source);cJSON_AddStringToObject(j,"source_can_id",source);
-  cJSON_AddBoolToObject(j,"ongoing",!r->closed);cJSON_AddStringToObject(j,"end_reason",event_end_name(r->reason));
-  timestamp(j,"end_time_ms",r->last_epoch_ms,r->time_valid&&r->closed);
-  event_add_metrics(j,r);
-  if(r->code==EV_HEADWAY_LOW) cJSON_AddNumberToObject(j,"headway_threshold_sec",r->threshold_ds/10.0);
-  if(r->min_headway_ds) cJSON_AddNumberToObject(j,"min_headway_sec",r->min_headway_ds/10.0);
- }
- cJSON_AddNumberToObject(j,"start_uptime_ms",(double)r->start_ms);cJSON_AddNumberToObject(j,"last_seen_uptime_ms",(double)r->last_ms);
- if(r->speed_valid) cJSON_AddNumberToObject(j,"speed_kph",r->speed_kph);else cJSON_AddNullToObject(j,"speed_kph");
- cJSON_AddBoolToObject(j,"headway_valid",r->headway_valid);
- if(r->headway_valid) cJSON_AddNumberToObject(j,"headway_sec",r->headway_ds/10.0);else cJSON_AddNullToObject(j,"headway_sec");
- // Approximation only: ME6 standard frame provides time headway, not object range.
- if(r->headway_valid&&r->speed_valid) cJSON_AddNumberToObject(j,"estimated_distance_m",r->speed_kph/3.6*(r->headway_ds/10.0));
- else cJSON_AddNullToObject(j,"estimated_distance_m");
- cJSON_AddNumberToObject(j,"can_valid_mask",r->can_valid_mask);cJSON_AddNumberToObject(j,"fault_bits",r->fault_bits);
- if(r->code==EV_HEARTBEAT) {
-  cJSON_AddStringToObject(j,"firmware_version",esp_app_get_description()->version);
-  cJSON_AddNumberToObject(j,"dropped_heartbeat",r->dropped_heartbeat);cJSON_AddNumberToObject(j,"dropped_state",r->dropped_state);
-  cJSON_AddNumberToObject(j,"dropped_event",r->dropped_event);cJSON_AddNumberToObject(j,"persistence_errors",r->persistence_errors);
-  cJSON_AddNumberToObject(j,"upload_interval_sec",r->upload_interval_sec);cJSON_AddNumberToObject(j,"heartbeat_interval_sec",r->heartbeat_interval_sec);
- }
- return j;
-}
 static esp_err_t http_event(esp_http_client_event_t *evt) {
  if(evt->event_id==HTTP_EVENT_ON_DATA) {
   response_t *r=evt->user_data;size_t n=evt->data_len;
@@ -80,14 +51,8 @@ static esp_err_t http_event(esp_http_client_event_t *evt) {
  }
  return ESP_OK;
 }
-static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t *items,size_t count,bool poll) {
- cJSON *root=cJSON_CreateObject();if(!root) return false;
- cJSON_AddStringToObject(root,"schema_version","adas.v1");cJSON_AddStringToObject(root,"mac",network_mac());
- cJSON_AddStringToObject(root,"message_type",poll?"config_poll":"batch");cJSON_AddNumberToObject(root,"config_version",cfg->version);
- cJSON_AddNumberToObject(root,"primary_upload_interval_sec",cfg->upload_interval_sec);
- cJSON_AddNumberToObject(root,"secondary_upload_interval_sec",cfg->secondary_upload_interval_sec);
- int64_t epoch=clock_epoch_ms();timestamp(root,"sent_time_ms",epoch,epoch>0);
- cJSON *records=cJSON_AddArrayToObject(root,"data");for(size_t i=0;i<count;i++) cJSON_AddItemToArray(records,record_json(&items[i]));
+static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t *items,size_t count,bool poll,const event_record_t *sample) {
+ cJSON *root=compact_batch(network_mac(),cfg->version,sample,items,count,poll);if(!root) return false;
  char *json=cJSON_PrintUnformatted(root);cJSON_Delete(root);if(!json) return false;
  response_t *response=calloc(1,sizeof(*response));if(!response) {free(json);return false;}
  esp_http_client_config_t h={.url=cfg->endpoint[endpoint],.method=HTTP_METHOD_POST,.timeout_ms=8000,.crt_bundle_attach=esp_crt_bundle_attach,
@@ -127,13 +92,13 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t 
  ESP_LOGI("cloud","site=%u records=%u HTTP=%d result=%s transport=%s",endpoint,(unsigned)count,status,success?"accepted":"failed-dropped",esp_err_to_name(err));
  esp_http_client_cleanup(client);free(response);free(json);return success;
 }
-typedef struct {const app_config_t *cfg;uint32_t generation;uint64_t *poll_due;} live_send_context_t;
+typedef struct {const app_config_t *cfg;uint32_t generation;uint64_t *poll_due;event_record_t sample;} live_send_context_t;
 static bool send_allowed(void *ctx) {
  live_send_context_t *s=ctx;
  return network_connected()&&network_generation()==s->generation&&config_get().upload_enabled;
 }
 static bool send_once(unsigned site,const event_record_t *r,size_t n,void *ctx) {
- live_send_context_t *s=ctx;bool ok=post(site,s->cfg,r,n,false);
+ live_send_context_t *s=ctx;bool ok=post(site,s->cfg,r,n,false,&s->sample);
  *s->poll_due=clock_mono_ms()+s->cfg->poll_interval_sec*1000ULL;
  return ok;
 }
@@ -160,13 +125,19 @@ static void cloud_task(void *arg) {
   if(!online) {window[0]=now+cfg.upload_interval_sec*1000ULL+200;window[1]=now+cfg.secondary_upload_interval_sec*1000ULL+200;poll_due[0]=poll_due[1]=now+1000;}
   else {
    for(unsigned site=0;site<2;site++) if(clock_mono_ms()>=window[site]) {
-    xSemaphoreTake(buffer_lock,portMAX_DELAY);size_t count=live_take(&pending[site],items);xSemaphoreGive(buffer_lock);
+    xSemaphoreTake(buffer_lock,portMAX_DELAY);
+    size_t count=live_take(&pending[site],items);event_record_t sample=latest_sample;
+    uint64_t sample_now=clock_mono_ms();
+    if(sample_generation!=generation||sample_now-latest_sample.start_ms>1500) {memset(&sample,0,sizeof(sample));sample.fault_bits=16;}
+    sample.start_ms=sample_now;sample.start_epoch_ms=clock_epoch_ms();sample.time_valid=sample.start_epoch_ms>0;
+    xSemaphoreGive(buffer_lock);
     window[site]=clock_mono_ms()+(site==0?cfg.upload_interval_sec:cfg.secondary_upload_interval_sec)*1000ULL;
-    live_send_context_t sending={&cfg,generation,&poll_due[site]};
-    live_dispatch_site(site,items,count,send_allowed,send_once,&sending);
+    live_send_context_t sending={&cfg,generation,&poll_due[site],sample};
+    if(count) live_dispatch_site(site,items,count,send_allowed,send_once,&sending);
+    else if(send_allowed(&sending)) send_once(site,NULL,0,&sending);
    }
    for(unsigned site=0;site<2;site++) if(clock_mono_ms()>=poll_due[site] && network_connected()&&network_generation()==generation&&config_get().upload_enabled) {
-    post(site,&cfg,NULL,0,true);poll_due[site]=clock_mono_ms()+cfg.poll_interval_sec*1000ULL;
+    post(site,&cfg,NULL,0,true,NULL);poll_due[site]=clock_mono_ms()+cfg.poll_interval_sec*1000ULL;
    }
   }
   vTaskDelay(pdMS_TO_TICKS(500));

@@ -21,7 +21,7 @@ static void values(event_engine_t *e,event_record_t *r,uint64_t now) {
  r->fault_bits=fresh(e,0,now)?((e->data[0][4]>>6)&3)|((e->data[0][5]&0x20)?4:0)|((e->data[0][3]&1)?0:8):16;
 }
 event_record_t engine_state(event_engine_t *e,uint8_t code,uint64_t now,int64_t epoch) {
- event_record_t r={0}; r.boot_id=e->boot_id; r.id=++e->next_id; r.version=1; r.code=code; r.closed=1;
+ event_record_t r={0}; r.boot_id=e->boot_id; r.id=code==EV_STATE?0:++e->next_id; r.version=1; r.code=code; r.closed=1;
  r.start_ms=r.last_ms=now; r.start_epoch_ms=r.last_epoch_ms=epoch; r.time_valid=epoch>0; r.config_version=e->config.config_version;
  memcpy(r.vehicle_no,e->config.vehicle_no,sizeof(r.vehicle_no));
  values(e,&r,now); return r;

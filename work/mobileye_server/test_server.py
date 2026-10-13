@@ -100,7 +100,7 @@ class Tests(unittest.TestCase):
     def test_vehicle_and_no_count_panels(self):
         p=sample();p['data'][0]['vehicle_no']='ABC-1234';self.post(p)
         rendered=page(self.store).decode()
-        self.assertIn('<th>車號</th>',rendered);self.assertIn('ABC-1234',rendered)
+        self.assertIn('<th>車號 舊版</th>',rendered);self.assertIn('ABC-1234',rendered)
         self.assertNotIn('<h2>警報計次',rendered);self.assertNotIn('<h2>跟車過近統計',rendered)
 
     def test_remote_config_reply_and_confirm(self):

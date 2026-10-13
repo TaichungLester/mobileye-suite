@@ -1,5 +1,11 @@
 # 辦公室 WSL ADAS 接收測試 server
 
+## 最新版本0.2.0 事件與車況取樣
+
+支持adas.v2的sample_time_ms／sample／精簡data，同時保留舊adas.v1接收。取樣另存samples表，mac+取樣時間去重；警報用mac+code+事件開始時間識別，较新的取樣覆蓋舊快照。未校時沒有ID無法可靠去重，分別保留避免誤合併。
+畫面增加當下取樣車速／跟車／估算距離／故障碼表，事件時間與取樣時間分列，取樣車速不是事件開始時車速。原資料庫與密鑰保留。
+更新包mobileye_server_wsl_v020.zip，替換server.py、test_server.py、test_compact.py等程式，保留data；測試命令python3 -m unittest -v test_server.py test_compact.py。新版格式請同步斗立接收端後再燒錄。
+
 ## 最新版本0.1.7 雙站頻率設定
 
 支持主站回傳primary_upload_interval_sec及secondary_upload_interval_sec（各5..3600秒整数）。舊upload_interval_sec可設定兩站但不可與新欄位混用；模板已改為新欄位，version=13只是示例。搭配韌體0.1.7，兩項都只從主站採用。

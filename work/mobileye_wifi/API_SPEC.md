@@ -1,4 +1,6 @@
-# ADAS JSON / 後台介接草案 v1（現行韌體0.1.8）
+# ADAS 介接格式（現行韌體0.2.0）
+
+0.2.0資料批次改為adas.v2：外層sample_time_ms／sample為當下取樣，data保留窗口內事件，移除車號／長event_id／version／sent_time_ms／除錯計數。完整新格式見JSON_SAMPLE_V2.md；以下adas.v1資料段落僅為歷史說明。接收端必須更新，不以HTTP200代表新格式入庫成功。設定回覆與config_poll保留既有相容方式。
 
 0.1.8已按實際回覆改用頂層sample_rate（各站自己的上傳秒數）；matificial可额外回car_no（車號）、diagno_rate（心跳秒數）。缺值／null／無效值逐欄bypass，沿用最近設定；沒有变化不寫NVS、不加版號。兩站位置可調，只有matificial主機可提供頂層車號／心跳。詳細例子見斗立_實際JSON回覆設定_20261013.md。下方要求全由主站config/version控制為舊格式相容說明。
 
