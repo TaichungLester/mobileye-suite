@@ -9,6 +9,7 @@ for (const id of html.matchAll(/id="([^"]+)"/g)) elements[id[1]]={value:'',textC
 let requests=[],refresh;
 let cfg={setup_token:'mock-token',mac:'28:84:85:56:8A:EC',ssid:'original',connected:true,
  upload_interval_sec:20,state_interval_sec:20,heartbeat_interval_sec:300,headway_threshold_sec:1.4,
+ primary_upload_interval_sec:20,secondary_upload_interval_sec:60,
  upload_enabled:true,primary_url:'https://old.example/api',secondary_url:'https://other.example/api'};
 const context=vm.createContext({URL,TextEncoder,document:{getElementById:id=>elements[id]},
  setInterval:f=>{refresh=f;},fetch:async(path,options)=>{if(options?.method==='POST'){let body=JSON.parse(options.body);requests.push({path,body,headers:options.headers});cfg={...cfg,...body};}return {ok:true,json:async()=>({...cfg})};}});
@@ -38,6 +39,8 @@ vm.runInContext(script,context);
  await elements.save.onclick();
  assert.equal(Object.hasOwn(requests.at(-1).body,'primary_url'),false);
  assert.equal(Object.hasOwn(requests.at(-1).body,'secondary_url'),false);
+ assert.equal(requests.at(-1).body.primary_upload_interval_sec,20);
+ assert.equal(requests.at(-1).body.secondary_upload_interval_sec,60);
  context.fetch=async()=>({ok:false,text:async()=>'NVS write failed'});
  await elements.save_urls.onclick();assert.equal(elements.save_urls.disabled,false);
  assert.equal(elements.message.textContent,'NVS write failed');

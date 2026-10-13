@@ -12,6 +12,8 @@ typedef struct {
  char ssid[33], password[65], endpoint[2][URL_LEN];
  uint8_t legacy_padding[3];
  char vehicle_no[VEHICLE_NO_LEN];
+ uint8_t vehicle_padding[3];
+ uint32_t secondary_upload_interval_sec;
 } app_config_t;
 esp_err_t config_init(void);
 app_config_t config_get(void);

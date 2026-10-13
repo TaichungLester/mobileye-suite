@@ -1,8 +1,8 @@
 # Cubi 主站回傳設定測試
 
-使用接收器0.1.6，模組韌體0.1.5即可，不需重燒。只在辦公室本機命令列改設定，不開公開設定API。
+使用接收器0.1.7；雙站獨立頻率需模組韌體0.1.7。只在辦公室本機命令列改設定，不開公開設定API。
 
-1. 傳送mobileye_server_wsl_v016.zip至辦公室Downloads並解壓成mobileye_server，停止原server。
+1. 傳送mobileye_server_wsl_v017.zip至辦公室Downloads並解壓成mobileye_server，停止原server。
 2. WSL執行下列命令，只替換程式及範例，不刪data、不重設密鑰：
 
 ```bash
@@ -12,7 +12,7 @@ cp /mnt/c/Users/lestercubi/Downloads/mobileye_server/{server.py,test_server.py,R
 python3 -m unittest -v test_server.py
 ```
 
-應為15項測試OK。在文字編輯器修改remote_config_example.json：vehicle_no填本次測試車號；version必須大於模組上傳的config_version，以及Cubi先前存的遠端版本。10只是範例。每次更改都提高version；不要無條件每次回覆加1。
+應為16項測試OK。在文字編輯器修改remote_config_example.json：兩站間隔與vehicle_no填測試值；version必須大於模組上傳的config_version，以及Cubi先前存的遠端版本。13只是範例。每次更改都提高version；不要無條件每次回覆加1。
 
 3. 保存測試設定並啟動：
 

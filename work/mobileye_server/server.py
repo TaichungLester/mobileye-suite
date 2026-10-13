@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.1.6'
+VERSION = '0.1.7'
 HEADWAY_MIN_ACTIVE_SEC = 2.0
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
@@ -54,10 +54,12 @@ def headway_classification(body):
     return '跟車過近（納入統計）', True
 
 def validate_remote_config(config):
-    allowed = {'version','upload_interval_sec','heartbeat_interval_sec','headway_threshold_sec','vehicle_no'}
+    allowed = {'version','upload_interval_sec','primary_upload_interval_sec','secondary_upload_interval_sec','heartbeat_interval_sec','headway_threshold_sec','vehicle_no'}
     if not isinstance(config,dict) or set(config)-allowed or not integer(config.get('version'),1) or config['version'] > 4294967295:
         raise ValueError('invalid remote config keys or version')
-    for key,minimum in (('upload_interval_sec',5),('heartbeat_interval_sec',30)):
+    if 'upload_interval_sec' in config and ('primary_upload_interval_sec' in config or 'secondary_upload_interval_sec' in config):
+        raise ValueError('legacy and station-specific intervals must not be mixed')
+    for key,minimum in (('upload_interval_sec',5),('primary_upload_interval_sec',5),('secondary_upload_interval_sec',5),('heartbeat_interval_sec',30)):
         if key in config and (not integer(config[key],minimum) or config[key]>3600):
             raise ValueError('invalid interval')
     if 'headway_threshold_sec' in config:
@@ -284,7 +286,7 @@ def page(store):
       <th>次數或時間</th><th>狀態</th><th>km/h</th><th>最小跟車秒數</th>
       <th>版本</th><th>ID</th></tr>'''+
       ''.join(rows)+'''</table><p><a href="/latest.json">最後一批原始JSON</a></p>
-      <small>測試接收器0.1.6；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
+      <small>測試接收器0.1.7；無定位欄位，因此不提供車輛地圖。</small></html>''').encode('utf-8')
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ADASReceiver/'+VERSION

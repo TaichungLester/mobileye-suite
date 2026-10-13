@@ -125,6 +125,15 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):validate_remote_config(cfg)
         self.assertEqual(validate_remote_config({'version':1,'vehicle_no':''})['vehicle_no'],'')
 
+    def test_station_intervals_response(self):
+        cfg={'version':13,'primary_upload_interval_sec':20,'secondary_upload_interval_sec':60}
+        self.store.set_remote_config(MAC,cfg)
+        self.assertEqual(self.post(sample())[1]['config'],cfg)
+        for bad in ({'version':14,'primary_upload_interval_sec':4},
+                    {'version':14,'secondary_upload_interval_sec':3601},
+                    {'version':14,'upload_interval_sec':20,'secondary_upload_interval_sec':60}):
+            with self.assertRaises(ValueError):validate_remote_config(bad)
+
     def test_headway_boundaries(self):
         self.assertEqual(headway_classification({'ongoing':False,'active_duration_sec':1.999}), ('短暫跟車過近',False))
         self.assertTrue(headway_classification({'ongoing':False,'active_duration_sec':2})[1])

@@ -1,5 +1,10 @@
 # 辦公室 WSL ADAS 接收測試 server
 
+## 最新版本0.1.7 雙站頻率設定
+
+支持主站回傳primary_upload_interval_sec及secondary_upload_interval_sec（各5..3600秒整数）。舊upload_interval_sec可設定兩站但不可與新欄位混用；模板已改為新欄位，version=13只是示例。搭配韌體0.1.7，兩項都只從主站採用。
+更新包mobileye_server_wsl_v017.zip，16項測試。更新後修改模板版本高於裝置與本機保存版本，再用set命令保存；具體步驟仍見CUBI_CONFIG_TEST.md。
+
 ## 最新版本0.1.6 Cubi主站設定測試
 
 支援從本機CLI指定每台MAC的遠端設定，保存SQLite；上傳／config_poll成功回應僅在目標version大於裝置版本時帶config。支持version、upload_interval_sec、heartbeat_interval_sec、headway_threshold_sec、vehicle_no，其他鍵拒絕。不新增公開管理API、不變更密鑰。

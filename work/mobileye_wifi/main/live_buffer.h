@@ -1,7 +1,7 @@
 #pragma once
 #include "event_engine.h"
 #include <string.h>
-#define LIVE_CAPACITY 64
+#define LIVE_CAPACITY 1024
 #define LIVE_BATCH_MAX 16
 typedef struct {
  event_record_t records[LIVE_CAPACITY];
@@ -35,6 +35,14 @@ static inline size_t live_take(live_buffer_t *b,event_record_t *out) {
 }
 typedef bool (*live_allowed_fn)(void *ctx);
 typedef bool (*live_send_fn)(unsigned site,const event_record_t *r,size_t n,void *ctx);
+static inline void live_dispatch_site(unsigned site,const event_record_t *r,size_t count,
+ live_allowed_fn allowed,live_send_fn send,void *ctx) {
+ for(size_t offset=0;offset<count;offset+=LIVE_BATCH_MAX) {
+  size_t n=count-offset;if(n>LIVE_BATCH_MAX) n=LIVE_BATCH_MAX;
+  if(!allowed(ctx)) return;
+  (void)send(site,r+offset,n,ctx);
+ }
+}
 static inline void live_dispatch(const event_record_t *r,size_t count,
  live_allowed_fn allowed,live_send_fn send,void *ctx) {
  for(size_t offset=0;offset<count;offset+=LIVE_BATCH_MAX) {

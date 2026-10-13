@@ -1,4 +1,7 @@
-# ADAS JSON / 後台介接草案 v1（現行韌體0.1.6）
+# ADAS JSON / 後台介接草案 v1（現行韌體0.1.7）
+
+0.1.7：主站config新增primary_upload_interval_sec／secondary_upload_interval_sec，兩站獨立5..3600秒整數窗口。由同一主站下設定，副站不可套用config。舊upload_interval_sec相容同時設定兩站，但不可與新欄位混用。事件格式不變，批次外層另帶两站實際間隔。
+每站1024筆不同事件PSRAM暫存；同ID只留最新版本，快站送出不清慢站。容量滿、斷網或HTTP失敗仍會丟棄，無離線補傳。詳見斗立_雙站頻率設定_20261013.md。
 
 2026-10-13即時模式變更：事件不做Flash保存／斷線補傳／HTTP失敗重送，兩站各嘗試一次。下方舊版的保存、ACK、補傳、退避說明不再適用；JSON欄位與車號／主站config回應仍保留。
 start_time_ms是事件開始／心跳取樣時間；sent_time_ms仍僅是批次送出時間。不能只依時間戳去重。同event_id的更高version仍是新的累計快照，不是重送。

@@ -1,7 +1,8 @@
 {
   "config": {
-    "version": 10,
-    "upload_interval_sec": 20,
+    "version": 13,
+    "primary_upload_interval_sec": 20,
+    "secondary_upload_interval_sec": 60,
     "heartbeat_interval_sec": 300,
     "headway_threshold_sec": 1.4,
     "vehicle_no": "ABC-1234"

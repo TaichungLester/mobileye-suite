@@ -41,5 +41,16 @@ int main(void) {
  assert(apply("{\"version\":6,\"heartbeat_interval_sec\":301}",true)==ESP_OK);assert(!strcmp(config_get().vehicle_no,"ABC-1234"));
  assert(apply("{\"vehicle_no\":\"\"}",false)==ESP_OK);assert(!config_get().vehicle_no[0]);
  puts("PASS legacy config migration / remote vehicle persist / stale version / invalid / omission / clear");
+ assert(apply("{\"version\":8,\"primary_upload_interval_sec\":10,\"secondary_upload_interval_sec\":60}",true)==ESP_OK);
+ assert(config_get().upload_interval_sec==10&&config_get().secondary_upload_interval_sec==60);
+ assert(config_init()==ESP_OK);assert(config_get().secondary_upload_interval_sec==60);
+ assert(apply("{\"version\":9,\"secondary_upload_interval_sec\":4}",true)==ESP_ERR_INVALID_ARG);
+ assert(apply("{\"version\":9,\"upload_interval_sec\":20,\"secondary_upload_interval_sec\":60}",true)==ESP_ERR_INVALID_ARG);
+ assert(config_get().version==8&&config_get().secondary_upload_interval_sec==60);
+ assert(apply("{\"version\":9,\"primary_upload_interval_sec\":15}",true)==ESP_OK);assert(config_get().secondary_upload_interval_sec==60);
+ assert(apply("{\"version\":10,\"upload_interval_sec\":30}",true)==ESP_OK);
+ assert(config_get().upload_interval_sec==30&&config_get().secondary_upload_interval_sec==30);
+ saved_len=560;assert(config_init()==ESP_OK);assert(config_get().secondary_upload_interval_sec==30);
+ puts("PASS dual-station periods / atomic invalid / omitted keeps value / legacy period migration");
  puts("ALL CONFIG TESTS PASSED");return 0;
 }
