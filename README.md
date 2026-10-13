@@ -21,7 +21,7 @@ with an Android BLE receiver application.
 
 ## Repository layout
 
-- `work/mobileye_wifi`: independent Wi-Fi/HTTPS interpreter 0.1.7 for Waveshare ESP32-S3-RS485-CAN (ESP-IDF 5.3); independent per-site intervals and 1024-record PSRAM buffers, live-only single-attempt delivery, primary-controlled config and vehicle number settings.
+- `work/mobileye_wifi`: independent Wi-Fi/HTTPS interpreter 0.1.8 for Waveshare ESP32-S3-RS485-CAN (ESP-IDF 5.3); per-site sample_rate replies, Matificial-only car_no/diagno_rate, invalid-value bypass, 1024-record PSRAM buffers per site, and live-only single-attempt delivery.
 - `work/mobileye_server`: Cubi Python test receiver 0.1.7, with local-only config CLI, dual-interval response support, event dashboard, per-record vehicle number, minimum headway and 2-second active-headway classification. Aggregate count panels are hidden.
 - `firmware/esp32s3`: current ESP-IDF firmware.
 - `android/MobileyeDataReceiver`: current Android BLE receiver.

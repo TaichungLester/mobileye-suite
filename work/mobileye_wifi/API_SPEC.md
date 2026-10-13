@@ -1,4 +1,6 @@
-# ADAS JSON / 後台介接草案 v1（現行韌體0.1.7）
+# ADAS JSON / 後台介接草案 v1（現行韌體0.1.8）
+
+0.1.8已按實際回覆改用頂層sample_rate（各站自己的上傳秒數）；matificial可额外回car_no（車號）、diagno_rate（心跳秒數）。缺值／null／無效值逐欄bypass，沿用最近設定；沒有变化不寫NVS、不加版號。兩站位置可調，只有matificial主機可提供頂層車號／心跳。詳細例子見斗立_實際JSON回覆設定_20261013.md。下方要求全由主站config/version控制為舊格式相容說明。
 
 0.1.7：主站config新增primary_upload_interval_sec／secondary_upload_interval_sec，兩站獨立5..3600秒整數窗口。由同一主站下設定，副站不可套用config。舊upload_interval_sec相容同時設定兩站，但不可與新欄位混用。事件格式不變，批次外層另帶两站實際間隔。
 每站1024筆不同事件PSRAM暫存；同ID只留最新版本，快站送出不清慢站。容量滿、斷網或HTTP失敗仍會丟棄，無離線補傳。詳見斗立_雙站頻率設定_20261013.md。

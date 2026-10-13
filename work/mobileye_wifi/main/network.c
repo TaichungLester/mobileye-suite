@@ -138,7 +138,7 @@ static esp_err_t set_config(httpd_req_t *req) {
  return json_response(req,config_public_json());
 }
 static void network_task(void *arg) {
- (void)arg;uint64_t held=0;
+ (void)arg;uint64_t held=0;bool boot_triggered=false;
  for(;;) {
   app_config_t next;
   if(xQueueReceive(commands,&next,pdMS_TO_TICKS(100))==pdTRUE) {candidate=next;candidate_active=true;candidate_result=ESP_ERR_INVALID_STATE;candidate_started=clock_mono_ms();station(&candidate);}
@@ -150,8 +150,13 @@ static void network_task(void *arg) {
     if(candidate_result!=ESP_OK) {app_config_t saved=config_get();station(&saved);}
    } else if(clock_mono_ms()-candidate_started>40000) {candidate_active=false;candidate_result=ESP_ERR_TIMEOUT;app_config_t saved=config_get();station(&saved);}
   }
-  if(!gpio_get_level(GPIO_NUM_0)) {if(!held) held=clock_mono_ms();if(!setup_mode&&clock_mono_ms()-held>=3000) enable_ap();}
-  else held=0;
+  if(!gpio_get_level(GPIO_NUM_0)) {
+   if(!held) {held=clock_mono_ms();ESP_LOGI("network","BOOT pressed GPIO0=0");}
+   if(!boot_triggered&&clock_mono_ms()-held>=3000) {enable_ap();boot_triggered=true;}
+  } else {
+   if(held) ESP_LOGI("network","BOOT released after %llu ms",(unsigned long long)(clock_mono_ms()-held));
+   held=0;boot_triggered=false;
+  }
  }
 }
 esp_err_t network_init(void) {

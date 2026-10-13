@@ -80,6 +80,44 @@ esp_err_t config_apply_json(const cJSON *o,bool remote) {
  xSemaphoreGive(lock); return err;
 invalid: xSemaphoreGive(lock); return ESP_ERR_INVALID_ARG;
 }
+// Flat vendor replies have no version. Merge valid values under the config lock;
+// persist only actual changes so repeated replies do not wear NVS or reset timers.
+static bool reply_seconds(const cJSON *o,const char *key,uint32_t min,uint32_t *out) {
+ const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,key);
+ if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<min||v->valuedouble>3600||floor(v->valuedouble)!=v->valuedouble) return false;
+ *out=(uint32_t)v->valuedouble;return true;
+}
+bool config_reply_is_douli(const char *url) {
+ return url && (!strncmp(url,"https://www.matificial.com/",27)||!strncmp(url,"https://matificial.com/",23));
+}
+esp_err_t config_apply_reply(const cJSON *o,unsigned site,const char *reply_url) {
+ if(!cJSON_IsObject(o)||site>1) return ESP_ERR_INVALID_ARG;
+ xSemaphoreTake(lock,portMAX_DELAY);app_config_t c=current;bool changed=false;uint32_t seconds;
+ // Ignore a response belonging to an endpoint that was changed while HTTP ran.
+ if(!reply_url||strcmp(reply_url,c.endpoint[site])) {xSemaphoreGive(lock);return ESP_OK;}
+ if(reply_seconds(o,"sample_rate",5,&seconds)) {
+  uint32_t *period=site==0?&c.upload_interval_sec:&c.secondary_upload_interval_sec;
+  if(*period!=seconds) {*period=seconds;changed=true;}
+ }
+ if(config_reply_is_douli(reply_url)) {
+  if(reply_seconds(o,"diagno_rate",30,&seconds)&&seconds!=c.heartbeat_interval_sec) {c.heartbeat_interval_sec=seconds;changed=true;}
+  const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,"car_no");
+  if(cJSON_IsString(v)) {
+   const char *start=v->valuestring;while(*start==' ') start++;
+   size_t n=strlen(start);while(n&&start[n-1]==' ') n--;
+   if(n>0&&n<VEHICLE_NO_LEN) {
+    char car[VEHICLE_NO_LEN]={0};memcpy(car,start,n);
+    if(vehicle_valid(car)&&strcmp(car,c.vehicle_no)) {strcpy(c.vehicle_no,car);changed=true;}
+   }
+  }
+ }
+ if(!changed) {xSemaphoreGive(lock);return ESP_OK;}
+ if(c.version==UINT32_MAX) {xSemaphoreGive(lock);return ESP_ERR_INVALID_ARG;}
+ c.version++;nvs_handle_t n;esp_err_t err=nvs_open("adas_cfg",NVS_READWRITE,&n);
+ if(err==ESP_OK) {err=nvs_set_blob(n,"config",&c,sizeof(c));if(err==ESP_OK) err=nvs_commit(n);nvs_close(n);}
+ if(err==ESP_OK) current=c;
+ xSemaphoreGive(lock);return err;
+}
 engine_config_t config_engine(const app_config_t *c) {
  engine_config_t ec={.merge_ms=c->merge_ms,.pdz_merge_ms=c->pdz_merge_ms,.stale_ms=1500,.threshold_ds=c->threshold_ds,.config_version=c->version,.enabled_mask=c->enabled_mask};
  memcpy(ec.vehicle_no,c->vehicle_no,sizeof(ec.vehicle_no));return ec;

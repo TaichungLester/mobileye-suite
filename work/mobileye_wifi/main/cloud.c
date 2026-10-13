@@ -99,10 +99,28 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t 
  bool success=err==ESP_OK&&status==200;
  status_led_upload_end(success);
  if(success) {
-  // Only the primary site may update settings; ignore secondary configuration.
-  if(endpoint==0&&!response->overflow&&response->length) {
-   cJSON *j=cJSON_ParseWithLength(response->text,response->length+1);const cJSON *config=cJSON_GetObjectItemCaseSensitive(j,"config");
-   if(config && config_apply_json(config,true)!=ESP_OK) ESP_LOGW("cloud","Remote config rejected; previous valid config retained");
+  if(!response->overflow&&response->length) {
+   cJSON *j=cJSON_ParseWithLength(response->text,response->length+1);
+   bool flat=cJSON_IsObject(j)&&(cJSON_HasObjectItem(j,"sample_rate")||cJSON_HasObjectItem(j,"car_no")||cJSON_HasObjectItem(j,"diagno_rate"));
+   uint32_t before=config_get().version;
+   esp_err_t applied=ESP_OK;
+   if(flat) applied=config_apply_reply(j,endpoint,cfg->endpoint[endpoint]);
+   else if(endpoint==0) {
+    const cJSON *legacy=cJSON_GetObjectItemCaseSensitive(j,"config");
+    if(legacy) {
+     cJSON *filtered=cJSON_Duplicate(legacy,true);
+     if(!config_reply_is_douli(cfg->endpoint[endpoint])) {
+      cJSON_DeleteItemFromObjectCaseSensitive(filtered,"vehicle_no");
+      cJSON_DeleteItemFromObjectCaseSensitive(filtered,"heartbeat_interval_sec");
+     }
+     if(filtered) applied=config_apply_json(filtered,true);
+     cJSON_Delete(filtered);
+    }
+   }
+   if(applied!=ESP_OK) ESP_LOGW("cloud","site=%u config save rejected; previous settings retained",endpoint);
+   app_config_t current=config_get();
+   if(applied==ESP_OK&&current.version!=before) ESP_LOGI("cloud","Reply applied site=%u config=%lu primary=%lu secondary=%lu heartbeat=%lu vehicle=%s",endpoint,
+    (unsigned long)current.version,(unsigned long)current.upload_interval_sec,(unsigned long)current.secondary_upload_interval_sec,(unsigned long)current.heartbeat_interval_sec,current.vehicle_no);
    cJSON_Delete(j);
   }
  }
@@ -116,13 +134,13 @@ static bool send_allowed(void *ctx) {
 }
 static bool send_once(unsigned site,const event_record_t *r,size_t n,void *ctx) {
  live_send_context_t *s=ctx;bool ok=post(site,s->cfg,r,n,false);
- if(site==0) *s->poll_due=clock_mono_ms()+s->cfg->poll_interval_sec*1000ULL;
+ *s->poll_due=clock_mono_ms()+s->cfg->poll_interval_sec*1000ULL;
  return ok;
 }
 static void cloud_task(void *arg) {
  (void)arg;app_config_t initial=config_get();uint64_t now0=clock_mono_ms();
  uint64_t window[2]={now0+initial.upload_interval_sec*1000ULL+200,now0+initial.secondary_upload_interval_sec*1000ULL+200};
- uint64_t poll_due=now0+initial.poll_interval_sec*1000ULL,maintenance_due=0;
+ uint64_t poll_due[2]={now0+1000,now0+1000},maintenance_due=0;
  uint32_t version=initial.version;
  ESP_LOGI("cloud","Independent windows: primary=%lu s secondary=%lu s; PSRAM capacity=%u records/site; config=%lu",
  (unsigned long)initial.upload_interval_sec,(unsigned long)initial.secondary_upload_interval_sec,LIVE_CAPACITY,(unsigned long)initial.version);
@@ -131,7 +149,7 @@ static void cloud_task(void *arg) {
  for(;;) {
   uint64_t now=clock_mono_ms();app_config_t cfg=config_get();
   if(version!=cfg.version) {
-   version=cfg.version;window[0]=now+cfg.upload_interval_sec*1000ULL+200;window[1]=now+cfg.secondary_upload_interval_sec*1000ULL+200;poll_due=now+cfg.poll_interval_sec*1000ULL;
+   version=cfg.version;window[0]=now+cfg.upload_interval_sec*1000ULL+200;window[1]=now+cfg.secondary_upload_interval_sec*1000ULL+200;
    ESP_LOGI("cloud","Config=%lu applied: primary=%lu s secondary=%lu s",(unsigned long)version,(unsigned long)cfg.upload_interval_sec,(unsigned long)cfg.secondary_upload_interval_sec);
   }
   if(now>=maintenance_due) {clock_checkpoint();maintenance_due=now+60000;}
@@ -139,16 +157,16 @@ static void cloud_task(void *arg) {
   xSemaphoreTake(buffer_lock,portMAX_DELAY);
   for(int site=0;site<2;site++) {live_sync(&pending[site],generation,online);}
   xSemaphoreGive(buffer_lock);
-  if(!online) {window[0]=now+cfg.upload_interval_sec*1000ULL+200;window[1]=now+cfg.secondary_upload_interval_sec*1000ULL+200;poll_due=now+cfg.poll_interval_sec*1000ULL;}
+  if(!online) {window[0]=now+cfg.upload_interval_sec*1000ULL+200;window[1]=now+cfg.secondary_upload_interval_sec*1000ULL+200;poll_due[0]=poll_due[1]=now+1000;}
   else {
    for(unsigned site=0;site<2;site++) if(clock_mono_ms()>=window[site]) {
     xSemaphoreTake(buffer_lock,portMAX_DELAY);size_t count=live_take(&pending[site],items);xSemaphoreGive(buffer_lock);
     window[site]=clock_mono_ms()+(site==0?cfg.upload_interval_sec:cfg.secondary_upload_interval_sec)*1000ULL;
-    live_send_context_t sending={&cfg,generation,&poll_due};
+    live_send_context_t sending={&cfg,generation,&poll_due[site]};
     live_dispatch_site(site,items,count,send_allowed,send_once,&sending);
    }
-   if(clock_mono_ms()>=poll_due && network_connected()&&network_generation()==generation&&config_get().upload_enabled) {
-    post(0,&cfg,NULL,0,true);poll_due=clock_mono_ms()+cfg.poll_interval_sec*1000ULL;
+   for(unsigned site=0;site<2;site++) if(clock_mono_ms()>=poll_due[site] && network_connected()&&network_generation()==generation&&config_get().upload_enabled) {
+    post(site,&cfg,NULL,0,true);poll_due[site]=clock_mono_ms()+cfg.poll_interval_sec*1000ULL;
    }
   }
   vTaskDelay(pdMS_TO_TICKS(500));

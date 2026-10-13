@@ -18,5 +18,7 @@ typedef struct {
 esp_err_t config_init(void);
 app_config_t config_get(void);
 esp_err_t config_apply_json(const cJSON *object, bool remote);
+esp_err_t config_apply_reply(const cJSON *object,unsigned site,const char *reply_url);
+bool config_reply_is_douli(const char *url);
 engine_config_t config_engine(const app_config_t *config);
 cJSON *config_public_json(void);

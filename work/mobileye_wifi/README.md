@@ -1,4 +1,11 @@
-# Mobileye Wi-Fi 轉譯器 - 初版 0.1.7
+# Mobileye Wi-Fi 轉譯器 - 初版 0.1.8
+
+## 0.1.8 實際兩站回覆格式 優先於歷史協議
+
+各站可用頂層sample_rate（秒）更新自己的上傳間隔，範圍5..3600整數。僅HTTPS matificial.com／www.matificial.com這個已設定收件端可用car_no改車號、diagno_rate改心跳（30..3600秒整数）。主副站位置不影響這個車號／心跳權限。
+缺欄位、null、空字串車號、非數字秒數、超範圍或控制字元車號等逐欄略過，保留最近有效設定；有效欄位仍可套用。相同值不增加version或寫NVS；有變更才version+1并原子保存，保存失敗保留原值。頂層格式無需後台提供version。
+連線後兩站各主動詢問一次config_poll，無警報時也按設定輪詢週期（預設300秒）詢問兩站；每次失敗不重試，等下次新輪詢。舊主站config/version回覆保留相容，但非matificial来源的vehicle_no與heartbeat_interval_sec同樣略過；與頂層字段同包時優先頂層格式。空白car_no不再作清除命令；如需清除仍用本地設定。
+BOOT按下／放開增加串口日誌，任何一次運行中長按3秒可重新開啟設定AP，不限只開一次。沒有變更RESET行为或開放車內LAN設定接口。
 
 ## 0.1.7 雙站獨立頻率 優先於歷史說明
 
