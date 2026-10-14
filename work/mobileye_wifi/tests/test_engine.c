@@ -13,6 +13,18 @@ static void reset(void) {
 }
 static void feed(unsigned id,unsigned ms) {engine_feed(&e,(uint16_t)id,d,8,ms,0);}
 int main(void) {
+ reset();event_record_t state=engine_state(&e,EV_STATE,0,0);
+ assert(!(state.can_valid_mask&1));
+ d[2]=1;feed(0x700,100);state=engine_state(&e,EV_STATE,100,0);
+ assert((state.can_valid_mask&1)&&state.front_vehicle_detected&&!state.headway_valid);
+ assert(!e.tracker[EV_HEADWAY_LOW].open);
+ d[2]=(30<<1)|1;feed(0x700,200);state=engine_state(&e,EV_STATE,200,0);
+ assert(state.front_vehicle_detected&&state.headway_valid&&state.headway_ds==30);
+ d[2]=0;feed(0x700,300);state=engine_state(&e,EV_STATE,300,0);
+ assert((state.can_valid_mask&1)&&!state.front_vehicle_detected&&!state.headway_valid);
+ d[2]=1;feed(0x700,400);state=engine_state(&e,EV_STATE,1901,0);
+ assert(!(state.can_valid_mask&1)&&!state.front_vehicle_detected);
+ puts("PASS CIPV flag independent of numeric headway / no target / stale CAN");
  reset();strcpy(e.config.vehicle_no,"OLD-1");d[4]=8;feed(0x700,100);
  strcpy(e.config.vehicle_no,"NEW-2");feed(0x700,200);engine_flush(&e);
  assert(!strcmp(output[0].vehicle_no,"OLD-1"));
@@ -45,15 +57,18 @@ int main(void) {
  puts("PASS general event 3000ms inclusive / 3001ms new");
 
  reset();d[2]=(13<<1)|1;feed(0x700,100);
- assert(e.tracker[EV_HEADWAY_LOW].open);
+ assert(!e.tracker[EV_HEADWAY_LOW].open&&!e.tracker[EV_HMW].open);
  e.config.threshold_ds=12;feed(0x700,200);
- assert(e.tracker[EV_HEADWAY_LOW].record.threshold_ds==14);
+ assert(!e.tracker[EV_HEADWAY_LOW].open);
  d[2]=(15<<1)|1;for(unsigned t=300;t<=3100;t+=100) feed(0x700,t);
  d[2]=(13<<1)|1;feed(0x700,3201);
- assert(!e.tracker[EV_HEADWAY_LOW].open&&count==1);
- d[2]=(11<<1)|1;feed(0x700,3300);assert(e.tracker[EV_HEADWAY_LOW].record.threshold_ds==12);
+ assert(!e.tracker[EV_HEADWAY_LOW].open&&count==0);
+ d[2]=(11<<1)|1;feed(0x700,3300);assert(!e.tracker[EV_HEADWAY_LOW].open);
+ event_record_t hw_state=engine_state(&e,EV_STATE,3300,0);
+ assert(hw_state.headway_valid&&hw_state.headway_ds==11&&hw_state.front_vehicle_detected);
+ d[0]=3;feed(0x700,3350);assert(e.tracker[EV_HMW].open&&!e.tracker[EV_HEADWAY_LOW].open);
  d[2]=1;feed(0x700,3400);assert(!e.tracker[EV_HEADWAY_LOW].open);
- puts("PASS frozen headway threshold / new threshold / raw zero invalid");
+ puts("PASS HEADWAY_LOW retired despite enabled mask / numeric sample preserved / native HMW retained");
 
  reset();d[0]=6;d[4]=8;feed(0x700,100);
  engine_tick(&e,1601,0);assert(count==1&&output[0].reason==END_DATA_LOST);

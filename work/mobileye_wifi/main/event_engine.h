@@ -22,6 +22,8 @@ typedef struct {
  uint32_t dropped_heartbeat, dropped_state, dropped_event, persistence_errors;
  uint32_t upload_interval_sec, heartbeat_interval_sec;
  char vehicle_no[VEHICLE_NO_LEN];
+ uint8_t front_vehicle_detected; // 0x700 byte 2 bit 0; validity is can_valid_mask bit 0.
+ uint8_t mobileye_error_code; // 0x700 byte 3 bits 7..1; stale indicated by mask bit 0.
 } event_record_t;
 typedef struct {
  uint32_t merge_ms, pdz_merge_ms, stale_ms, config_version;

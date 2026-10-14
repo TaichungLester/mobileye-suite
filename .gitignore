@@ -42,3 +42,12 @@ Thumbs.db
 # Mobileye source manuals and rule workbooks are not redistributed
 *.pdf
 *.xlsx
+
+# Device-specific signed update commands and private operational material
+OTA_斗立回覆_*.json
+**/*private*.pem
+**/*private*.key
+**/backups/
+**/managed_components/
+**/releases/
+work/tmp_docs/

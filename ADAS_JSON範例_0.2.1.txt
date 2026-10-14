@@ -1,0 +1,183 @@
+ADAS 轉譯器 JSON 範例
+韌體版本：0.2.1
+資料格式：adas.v2
+更新日期：2026-10-13
+
+以下皆為合成示意資料，不是實測紀錄。
+
+一、完整上傳範例
+
+sample_time_ms：取樣當下的 Unix 毫秒時間戳。
+sample：取樣當下車況，不代表警報開始時的車況。
+data：取樣期間發生的警報及心跳；start_time_ms 是各事件開始時間。
+message_type=batch：本次以一批資料上傳，data 可有多筆或為空陣列。
+
+{
+  "schema_version": "adas.v2",
+  "mac": "28:84:85:56:8A:EC",
+  "message_type": "batch",
+  "config_version": 13,
+  "sample_time_ms": 1791850800000,
+  "sample": {
+    "speed_kph": 60,
+    "headway_sec": 1.2,
+    "estimated_distance_m": 20,
+    "fault_bits": 0
+  },
+  "data": [
+    {
+      "code": "FCW",
+      "start_time_ms": 1791850750000,
+      "count": 1
+    },
+    {
+      "code": "HEADWAY_LOW",
+      "start_time_ms": 1791850770000,
+      "ongoing": false,
+      "duration_sec": 10,
+      "active_duration_sec": 9.5,
+      "headway_threshold_sec": 1.4,
+      "min_headway_sec": 0.6
+    }
+  ]
+}
+
+二、次數型事件（以下陣列是 data 的內容範例）
+
+FCW：前方碰撞警報
+UFCW：都市前方碰撞警報
+LDW_LEFT／LDW_RIGHT：左／右側車道偏離警報
+PCW：Mobileye 主機前方行人碰撞警報
+PCW_LEFT／PCW_RIGHT：左／右側行人碰撞警報
+PCW_FRONT：前方 MOIS 行人碰撞警報
+
+每筆只帶 code、start_time_ms、count；一個事件 count=1。
+不傳 last_seen_time_ms、end_time_ms、ongoing、end_reason。
+
+[
+  {"code": "FCW",       "start_time_ms": 1791850750000, "count": 1},
+  {"code": "UFCW",      "start_time_ms": 1791850751000, "count": 1},
+  {"code": "LDW_LEFT",  "start_time_ms": 1791850752000, "count": 1},
+  {"code": "LDW_RIGHT", "start_time_ms": 1791850753000, "count": 1},
+  {"code": "PCW",       "start_time_ms": 1791850754000, "count": 1},
+  {"code": "PCW_LEFT",  "start_time_ms": 1791850755000, "count": 1},
+  {"code": "PCW_RIGHT", "start_time_ms": 1791850756000, "count": 1},
+  {"code": "PCW_FRONT", "start_time_ms": 1791850757000, "count": 1}
+]
+
+三、持續型事件（以下陣列是 data 的內容範例）
+
+HMW：Mobileye 原生跟車警報。
+HEADWAY_LOW：依設定門檻判斷的跟車過近事件。
+PDZ_LEFT／PDZ_RIGHT／PDZ_FRONT：左／右／前方 MOIS 行人在危險區。
+DEVICE_FAULT：設備故障狀態事件。
+
+ongoing=true：持續中；ongoing=false：已結束。
+duration_sec：事件開始至最後偵測的總跨度，包含合併的短暫間隔。
+active_duration_sec：實際符合警報條件的累計時間，不包含短暫間隔。
+headway_threshold_sec：該段跟車過近事件採用的門檻。
+min_headway_sec：該段跟車過近事件中的最小跟車秒數。
+不傳 last_seen_time_ms、end_time_ms、end_reason。
+
+[
+  {
+    "code": "HMW",
+    "start_time_ms": 1791850750000,
+    "ongoing": false,
+    "duration_sec": 2,
+    "active_duration_sec": 2
+  },
+  {
+    "code": "HEADWAY_LOW",
+    "start_time_ms": 1791850760000,
+    "ongoing": false,
+    "duration_sec": 10,
+    "active_duration_sec": 9.5,
+    "headway_threshold_sec": 1.4,
+    "min_headway_sec": 0.6
+  },
+  {
+    "code": "PDZ_LEFT",
+    "start_time_ms": 1791850770000,
+    "ongoing": false,
+    "duration_sec": 5,
+    "active_duration_sec": 4.8
+  },
+  {
+    "code": "PDZ_RIGHT",
+    "start_time_ms": 1791850780000,
+    "ongoing": false,
+    "duration_sec": 3,
+    "active_duration_sec": 3
+  },
+  {
+    "code": "PDZ_FRONT",
+    "start_time_ms": 1791850790000,
+    "ongoing": true,
+    "duration_sec": 10,
+    "active_duration_sec": 9.7
+  },
+  {
+    "code": "DEVICE_FAULT",
+    "start_time_ms": 1791850795000,
+    "ongoing": true,
+    "duration_sec": 5,
+    "active_duration_sec": 5,
+    "fault_bits": 4
+  }
+]
+
+四、設備心跳（放在 data 內）
+
+{
+  "code": "DEVICE_STATUS",
+  "start_time_ms": 1791850800000,
+  "can_received": true
+}
+
+can_received=true：有收到有效車輛 CAN 資料。
+can_received=false：未收到有效車輛 CAN 資料。
+心跳產生週期由斗立的 diagno_rate 設定，單位為秒，隨各站取樣批次送出。
+
+五、沒有警報的批次
+
+仍傳取樣當下車況，data=[]。
+
+{
+  "schema_version": "adas.v2",
+  "mac": "28:84:85:56:8A:EC",
+  "message_type": "batch",
+  "config_version": 13,
+  "sample_time_ms": 1791850800000,
+  "sample": {
+    "speed_kph": 60,
+    "headway_sec": null,
+    "estimated_distance_m": null,
+    "fault_bits": 0
+  },
+  "data": []
+}
+
+六、故障旗標 fault_bits
+
+0：無故障旗標
+1：維護狀態
+2：Fail-safe 狀態
+4：視線／鏡頭遮蔽
+8：Mobileye 錯誤狀態
+16：轉譯器 CAN 資料過期，非 Mobileye 本體故障
+
+可以組合相加，例如 9=1+8。
+sample.fault_bits 是取樣當下狀態；DEVICE_FAULT.fault_bits 是該故障事件記錄的狀態。
+
+七、接收端處理注意事項
+
+1. 事件以 mac + code + start_time_ms 識別同一段；後續收到就覆蓋更新，不重複累加次數或秒數。
+2. 不同 code 即使開始時間相同，也必須保留為不同事件。
+3. 同批事件過多時可能拆批，相同 mac + sample_time_ms 的車況取樣不要重複計入。
+4. 未校時的 sample_time_ms／start_time_ms 傳 null。網站可記錄收件時間，但不能還原真正事件時間；只靠 null 無法可靠去重。
+5. 未知車速、跟車秒數或估算距離傳 null，不當作零。
+6. estimated_distance_m=車速(km/h)÷3.6×跟車秒數，是估算距離，不是感應器直接量測值。
+7. 每站 sample_rate 設定自己的取樣週期，單位為秒；兩站可不同。
+8. 車號由後台以 MAC 綁定；上傳不帶車號、event_id、version、sent_time_ms 或除錯計數。
+9. 斷網不保存、不補傳；上傳失敗不重送。

@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = '0.2.0'
+VERSION = '0.2.1-ota-host'
 HEADWAY_MIN_ACTIVE_SEC = 2.0
 MAX_BYTES = 256 * 1024
 MAC_RE = re.compile(r'^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$')
@@ -373,7 +373,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if self.server.role == 'ingest':
-            if path == '/health':
+            if path.startswith('/firmware/'):
+                name=path.removeprefix('/firmware/')
+                directory=self.server.firmware_dir
+                if directory is None or not re.fullmatch(r'mobileye_wifi_\d{1,4}\.\d{1,4}\.\d{1,4}\.bin',name):
+                    self.answer(404, {'error':'not found'});return
+                target=directory/name
+                try:
+                    if target.is_symlink() or target.resolve().parent!=directory or not target.is_file():
+                        self.answer(404, {'error':'not found'});return
+                    size=target.stat().st_size
+                    if not 288<=size<=3145728:
+                        self.answer(404, {'error':'not found'});return
+                    with target.open('rb') as f: image=f.read(3145729)
+                    if len(image)!=size or image[0]!=0xe9 or image[12:14]!=b'\x09\x00' or image[23]!=1 or image[80:112].split(b'\0',1)[0]!=b'mobileye_wifi':
+                        self.answer(404, {'error':'not found'});return
+                except OSError:
+                    self.answer(404, {'error':'not found'});return
+                self.answer(200,image,'application/octet-stream')
+            elif path == '/health':
                 self.answer(200, {'ok':True, 'server_version':VERSION})
             else:
                 self.answer(404, {'error':'not found'})
@@ -424,10 +442,11 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, address, store, role, config):
+    def __init__(self, address, store, role, config, firmware_dir=None):
         super().__init__(address, Handler)
         self.store, self.role = store, role
         self.token, self.allowed = config['token'], set(config['allowed_macs'])
+        self.firmware_dir=Path(firmware_dir).resolve() if firmware_dir is not None else None
 
 def load_config(path):
     c = json.loads(path.read_text(encoding='utf-8'))
@@ -446,6 +465,7 @@ def main():
     p.add_argument('--set-remote-config',type=Path,help='Local-only JSON file containing {config:{...}}')
     p.add_argument('--ingest-port',type=int,default=18080)
     p.add_argument('--dashboard-port',type=int,default=18081)
+    p.add_argument('--firmware-dir',type=Path,help='Optional dedicated public directory for Mobileye .bin downloads only')
     a=p.parse_args();config_path=a.data_dir/'config.json'
     if a.init:
         if not MAC_RE.fullmatch(a.mac):p.error('invalid uppercase MAC')
@@ -473,7 +493,7 @@ def main():
     with contextlib.ExitStack() as stack:
         servers=[]
         for role,port in [('ingest',a.ingest_port),('dashboard',a.dashboard_port)]:
-            server=Server(('127.0.0.1',port),store,role,config)
+            server=Server(('127.0.0.1',port),store,role,config,a.firmware_dir)
             stack.callback(server.server_close);servers.append(server)
             threading.Thread(target=server.serve_forever,daemon=True).start()
         print('Ingest localhost:%s; local-only dashboard http://localhost:%s' %

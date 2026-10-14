@@ -6,6 +6,7 @@
 #include "status_led.h"
 #include "event_metrics.h"
 #include "compact_json.h"
+#include "remote_ota.h"
 #include "live_buffer.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -53,6 +54,12 @@ static esp_err_t http_event(esp_http_client_event_t *evt) {
 }
 static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t *items,size_t count,bool poll,const event_record_t *sample) {
  cJSON *root=compact_batch(network_mac(),cfg->version,sample,items,count,poll);if(!root) return false;
+ cJSON *record; cJSON_ArrayForEach(record,cJSON_GetObjectItemCaseSensitive(root,"data")) {
+  const cJSON *code=cJSON_GetObjectItemCaseSensitive(record,"code");
+  if(cJSON_IsString(code)&&!strcmp(code->valuestring,"DEVICE_STATUS"))
+   cJSON_AddItemToObject(record,"wifi",network_status_json());
+ }
+ if(config_reply_is_douli(cfg->endpoint[endpoint]))cJSON_AddItemToObject(root,"ota_status",remote_ota_info());
  char *json=cJSON_PrintUnformatted(root);cJSON_Delete(root);if(!json) return false;
  response_t *response=calloc(1,sizeof(*response));if(!response) {free(json);return false;}
  esp_http_client_config_t h={.url=cfg->endpoint[endpoint],.method=HTTP_METHOD_POST,.timeout_ms=8000,.crt_bundle_attach=esp_crt_bundle_attach,
@@ -86,6 +93,7 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t 
    app_config_t current=config_get();
    if(applied==ESP_OK&&current.version!=before) ESP_LOGI("cloud","Reply applied site=%u config=%lu primary=%lu secondary=%lu heartbeat=%lu vehicle=%s",endpoint,
     (unsigned long)current.version,(unsigned long)current.upload_interval_sec,(unsigned long)current.secondary_upload_interval_sec,(unsigned long)current.heartbeat_interval_sec,current.vehicle_no);
+   remote_ota_reply(j,endpoint,cfg->endpoint[endpoint]);
    cJSON_Delete(j);
   }
  }

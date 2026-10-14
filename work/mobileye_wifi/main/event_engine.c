@@ -13,12 +13,14 @@ static void values(event_engine_t *e,event_record_t *r,uint64_t now) {
  r->speed_valid=fresh(e,1,now) && (e->data[1][1]&0x80) && e->data[1][2]!=255;
  r->speed_kph=r->speed_valid?e->data[1][2]:0;
  uint16_t hw=e->data[0][2]>>1;
+ r->front_vehicle_detected=fresh(e,0,now) && (e->data[0][2]&1);
  // Old ME6 DBC describes raw zero as out of measurement range. Never treat it as 0-second following.
  r->headway_valid=fresh(e,0,now) && (e->data[0][2]&1) && hw>0 && hw<=99;
  r->headway_ds=r->headway_valid?hw:0;
  r->can_valid_mask=0;
  for(int i=0;i<5;i++) if(fresh(e,i,now)) r->can_valid_mask|=1u<<i;
  r->fault_bits=fresh(e,0,now)?((e->data[0][4]>>6)&3)|((e->data[0][5]&0x20)?4:0)|((e->data[0][3]&1)?0:8):16;
+ r->mobileye_error_code=fresh(e,0,now)&&!(e->data[0][3]&1)?e->data[0][3]>>1:0;
 }
 event_record_t engine_state(event_engine_t *e,uint8_t code,uint64_t now,int64_t epoch) {
  event_record_t r={0}; r.boot_id=e->boot_id; r.id=code==EV_STATE?0:++e->next_id; r.version=1; r.code=code; r.closed=1;
@@ -86,16 +88,8 @@ void engine_feed(event_engine_t *e,uint16_t id,const uint8_t *d,uint8_t dlc,uint
   observe(e,EV_LDW_RIGHT,id,(d[4]&4)!=0,now,epoch);
   observe(e,EV_PCW,id,(d[5]&2)!=0,now,epoch);
   observe(e,EV_DEVICE_FAULT,id,(d[4]&0xc0)||(d[5]&0x20)||!(d[3]&1),now,epoch);
-  event_record_t v={0}; values(e,&v,now);
-  // Headway_valid is the Mobileye gate. No independently configured speed cutoff.
-  if(!v.headway_valid) {
-   if(e->tracker[EV_HEADWAY_LOW].open) close_event(e,&e->tracker[EV_HEADWAY_LOW],END_MONITOR_DISABLED);
-  } else {
-   event_tracker_t *h=&e->tracker[EV_HEADWAY_LOW];
-   if(h->open && now-h->record.last_ms>h->gap_ms && !close_event(e,h,END_CLEARED)) return;
-   uint16_t threshold=e->tracker[EV_HEADWAY_LOW].open?e->tracker[EV_HEADWAY_LOW].record.threshold_ds:e->config.threshold_ds;
-   observe(e,EV_HEADWAY_LOW,id,v.headway_ds<threshold,now,epoch);
-  }
+  // HEADWAY_LOW retired. Keep its enum slot and stored settings for compatibility.
+  // Numeric headway stays in samples; only Mobileye's sound type 3 triggers HMW.
  } else {
   int side=slot-2;
   observe(e,EV_PCW_LEFT+side,id,(d[5]&2)!=0,now,epoch);

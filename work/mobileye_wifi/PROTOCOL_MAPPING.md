@@ -19,6 +19,7 @@ Shield Rev1.3 第18/20/22頁分別對應 0x610/0x620/0x630。
 | 700 | byte0 bit0..2 | sound type |
 | 700 | byte2 bit0；bit1..7 | headway_valid；跟車秒數 raw×0.1 |
 | 700 | byte3 bit0 | 1=無錯誤、0=有錯誤 |
+| 700 | byte3 bits1..7 | Mobileye原始錯誤碼，bit0=0時取byte3>>1；無錯誤0、過期null，0.5.1心跳上傳 |
 | 700 | byte4 bit1 / bit2 / bit3 | 左 LDW / 右 LDW / FCW |
 | 700 | byte4 bit6 / bit7 | maintenance / fail-safe |
 | 700 | byte5 bit1 / bit5 | PCW / tamper |

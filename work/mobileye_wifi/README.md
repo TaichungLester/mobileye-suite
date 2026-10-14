@@ -1,4 +1,48 @@
-# Mobileye Wi-Fi 轉譯器 0.2.0
+# Mobileye Wi-Fi 轉譯器 0.5.1
+
+## 現行版 0.5.1
+
+完整现行規格以斗立_JSON與警報格式_0.5.1.md、JSON_SAMPLE_V2.md、需求整合與JSON_0.5.1.txt為準。舊版段落保留歷史說明，不代表現行JSON要求。
+
+次數型不傳count；持續型不傳ongoing，保留active_duration_sec。心跳新增mobileye_error_code及wifi的ssid/bssid/ip/rssi_dbm，不傳頻率或密碼。0x700 Byte3 bit0=0時取bits7..1錯誤碼，無錯誤0、過期null。每站1024筆PSRAM，斷網不保存、不補傳，HTTP失敗不重送。
+
+當前兩站為CSBus及matificial；Cubi只供韌體下載，不是第三個ADAS站。2026-10-14實機以斗立簽章sequence=2從Cubi下載，已0.5.0→0.5.1成功，state=success；區網管理登入HTTP200，設定版本14、10／60秒上傳與660秒心跳保留，兩站上傳HTTP200。正常OTA已通過，不代表更新斷電／失敗回滾或新欄位後台入庫已通過。
+
+首次未設SSID自動開設定AP，BOOT長按3秒可重開；同區網IPv4管理支援HTTP Basic＋CSRF。網頁OTA可重装同版；簽章遠端OTA僅更高版本且最長24小時有效，本機啟用並SNTP校時才執行。停車維護供電穩定時更新。
+
+0.5.1操作文件：區網管理操作說明_0.5.1.txt、遠端OTA_斗立介接說明_0.5.1.txt、實車測試_0.5.1.md。Cubi下載服務已就緒；接收器驗證仍為舊v2，尚未完整相容0.5.1精簡事件。
+
+## 下方為舊版歷史紀錄
+
+## 0.5.0 區網管理＋預設密碼（已安裝，區網聯測待完成）
+
+同車上區網可用http://adas-<MAC後6碼>.local/或DHCP分配IPv4登入，不必按BOOT；AP救援保留。使用瀏覽器HTTP Basic登入，預設admin／admin123456，管理密碼可改並以salt＋PBKDF2保存NVS；Wi-Fi密碼仍為原值。管理頁和所有寫入API均需認證，寫入再檢查CSRF token，Host／Origin防護與來源限制保留。HTTP不加密，只限可信區網、不對外轉發80埠。
+
+新增espressif/mdns 1.4.0受管理元件；.local若被熱點隔離或不支援，以路由器IPv4列表查詢。功能與操作限制見區網管理操作說明_0.5.0.txt。測試機已於2026-10-14依使用者要求USB寫入目前執行分區0x320000，正常啟動；區網實機驗證尚待完成。不改ADAS格式／遠端OTA授權。
+
+## 0.4.0 簽章遠端OTA（待安裝／聯測）
+
+斗立頂層ota回覆可提供指定MAC、版本、HTTPS網址、大小、SHA256、期限、維護授權及RSA-3072簽章。只接收已設定matificial收件端；CSBUS無此權限。本機AP設定頁需先啟用遠端更新（預設關閉），本次開機SNTP已同步才接受指令；版本須更新、NVS序號遞增，失敗不自動重試。簽章私鑰在專案外保護保存，僅公鑰進韌體。保留手動網頁OTA與rollback。
+
+斗立上傳另有ota_status回報；既有ADAS取樣／事件格式不變。遠端下載來源限定matificial及既有Cubi精確主機。程式已準備，尚未燒錄、不自動上架檔案或啟用遠端權限；現有0.3.0可用網頁OTA安裝本版。介接與安全限制見遠端OTA_斗立介接說明_0.4.0.txt，管理者簽章操作見遠端OTA_離線簽章操作.txt。
+
+## 0.3.0 設定網頁OTA
+
+設定AP的http://192.168.4.1新增.bin上傳、版本／大小提示與進度。POST /api/firmware需要AP介面及設定token，串流寫入非執行中的OTA分區、完整驗證後才切換啟動分區，2秒後重啟。只接受ESP32-S3 mobileye_wifi、帶SHA256、版本0.3.0起的應用映像；不是韌體簽章驗證，不允許任意來源。保留原JSON／CAN及NVS設定，移除已無作用的跟車門檻設定欄。
+
+啟用bootloader rollback，首次OTA啟動約30秒後自檢確認；不以外網或CAN有無資料作為確認条件。首次部署需要USB一起更新bootloader和應用程式；不能只寫app。操作、風險與實機尚待驗證項目見OTA操作說明.txt。測試機28:84:85:56:8A:EC已於2026-10-13完成USB安裝0.3.0，正常啟動且兩站HTTP200；實機網頁OTA與回復仍待測試。
+
+## 0.2.4 停用 HEADWAY_LOW
+
+不再產生或上傳自訂門檻的HEADWAY_LOW事件；保留Mobileye原生HMW及取樣headway_sec、estimated_distance_m、front_vehicle_detected。舊門檻設定保留相容但不再觸發事件。下方HEADWAY_LOW規則均為歷史說明。
+
+## 0.2.3 持續時間欄位精簡
+
+持續型事件只上傳active_duration_sec，不再上傳duration_sec。內部總跨度計算與事件合併規則不變。後台同一段事件覆蓋更新，不累加秒數。完整現行格式見JSON_SAMPLE_V2.md；下方舊版本欄位為歷史說明。
+
+## 0.2.2 前車取樣旗標
+
+sample新增front_vehicle_detected（true／false／null），來自0x700 Byte 2 bit 0，獨立於跟車數值。0x700缺失或過期傳null；前車存在但無有效跟車數值時傳true且跟車秒數／估算距離為null。不新增警報事件，跟車過近規則不變。0.2.1起次數型僅傳code/start_time_ms/count，持續型移除last_seen_time_ms/end_time_ms/end_reason並保留ongoing。
 
 ## 0.2.0 事件與車況取樣 精簡格式
 

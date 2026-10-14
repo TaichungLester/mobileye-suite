@@ -1,4 +1,9 @@
 /build/
+/managed_components/
+/backups/
+/releases/
+**/*private*.pem
+**/*private*.key
 /sdkconfig.old
 /tests/*.exe
 /tests/*.obj

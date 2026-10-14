@@ -5,6 +5,7 @@
   "config_version": 13,
   "sample_time_ms": 1791850800000,
   "sample": {
+    "front_vehicle_detected": true,
     "speed_kph": 60,
     "headway_sec": 1.2,
     "estimated_distance_m": 20,
@@ -13,12 +14,7 @@
   "data": [
     {
       "code": "FCW",
-      "start_time_ms": 1791850750000,
-      "last_seen_time_ms": 1791850751000,
-      "end_time_ms": 1791850751000,
-      "ongoing": false,
-      "end_reason": "cleared",
-      "count": 1
+      "start_time_ms": 1791850750000
     }
   ]
 }

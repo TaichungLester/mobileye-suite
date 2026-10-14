@@ -1,4 +1,24 @@
-# ADAS 介接格式（現行韌體0.2.0）
+# ADAS 介接格式 0.5.1
+
+現行JSON以斗立_JSON與警報格式_0.5.1.md及JSON_SAMPLE_V2.md為準；下方0.5.0及以前全部為歷史說明，不可當成目前必填欄位。
+
+0.5.1次數事件只傳code/start_time_ms；持續事件不傳ongoing，只保留active_duration_sec（秒）。心跳新增mobileye_error_code與wifi的ssid/bssid/ip/rssi_dbm，無頻率／密碼。已實機完成斗立指令＋Cubi下載的遠端OTA，從0.5.0升級0.5.1並回報success。
+
+兩站HTTPS POST application/json，HTTP200算傳輸成功；HTTP失敗直接丟棄、不重送，斷網不保存、不補傳。每站sample_rate只設定自己的窗口；車號／心跳／OTA只採matificial回覆。CSBus與斗立為ADAS收件站，Cubi只供OTA下載。
+
+## 歷史版本紀錄
+
+0.5.0新增區網／設定AP的HTTP Basic管理認證，預設admin／admin123456；可本地改密碼，不可由斗立JSON重設管理密碼。保留CSRF／來源／Host檢查，管理頁可從區網IPv4或.local登入。管理功能不新增ADAS上傳欄位；0.4.0 ota_status與簽章指令沿用。HTTP帳密不加密，只限可信區網。詳見區網管理操作說明_0.5.0.txt。
+
+0.4.0斗立回覆可新增簽章ota指令；必須本機先啟用遠端OTA、指定MAC、遞增序號、更新版本、有效期、維護授權、受信任HTTPS下載網址與RSA簽章。斗立上傳頂層增加ota_status（版本／授權／狀態／序號／指令／錯誤）。CSBUS不接受OTA指令，也不增加此回報。完整規格见遠端OTA_斗立介接說明_0.4.0.txt；以下0.3.0「後台無OTA權限」為歷史版本說明。
+
+0.3.0新增設定AP內的手動網頁OTA，不改adas.v2上傳格式。後台JSON無OTA更新權限或下載URL欄位。設定頁移除已無作用的跟車門檻；HMW仍依Mobileye原生警報。測試機已完成USB安裝0.3.0，實機OTA仍待驗證。
+
+0.2.4停用HEADWAY_LOW，不再產生或上傳。保留Mobileye原生HMW及取樣跟車秒數／估算車距／前車旗標。headway_threshold_sec舊設定保留相容，不再用於觸發警報；現行事件不傳headway_threshold_sec或min_headway_sec。歷史事件不刪除。
+
+0.2.3只移除上傳JSON的duration_sec，持續型保留active_duration_sec（CAN取樣估算的有效警報累計秒數，排除短暫解除間隔）。內部事件總跨度與合併規則不變；後台不應要求duration_sec必填，同事件採覆蓋更新，不累加秒數。下方adas.v1範例為历史格式。
+
+0.2.2新增sample.front_vehicle_detected，值為true（前車存在）、false（前車不存在）、null（0x700未收到／超過1.5秒或取樣無效）。源自0x700 Byte 2 bit 0，與跟車秒數數值是否有效分開判斷。次數型只傳code/start_time_ms/count；持續型保留ongoing與持續秒數，不傳last_seen_time_ms/end_time_ms/end_reason。完整現行格式見JSON_SAMPLE_V2.md。
 
 0.2.0資料批次改為adas.v2：外層sample_time_ms／sample為當下取樣，data保留窗口內事件，移除車號／長event_id／version／sent_time_ms／除錯計數。完整新格式見JSON_SAMPLE_V2.md；以下adas.v1資料段落僅為歷史說明。接收端必須更新，不以HTTP200代表新格式入庫成功。設定回覆與config_poll保留既有相容方式。
 

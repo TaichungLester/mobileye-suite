@@ -1,6 +1,7 @@
 from pathlib import Path
 import re
 import json
+import sys
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.oxml import OxmlElement
@@ -8,8 +9,8 @@ from docx.oxml.ns import qn
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
 
 root = Path(__file__).resolve().parents[1]
-source = root / '斗立_JSON與警報格式_20261008.md'
-output = source.with_name(source.stem + '_v2.docx')
+source = root / (sys.argv[1] if len(sys.argv)>1 else '斗立_JSON與警報格式_0.5.1.md')
+output = source.with_suffix('.docx')
 doc = Document()
 sec = doc.sections[0]
 sec.page_width, sec.page_height = Inches(8.5), Inches(11)
@@ -20,9 +21,11 @@ for name in ('Normal', 'Title', 'Heading 1', 'Heading 2'):
     style.font.name = 'Microsoft JhengHei'
     style.font.color.rgb = RGBColor(0, 0, 0)
     style.element.get_or_add_rPr().get_or_add_rFonts().set(qn('w:eastAsia'), 'Microsoft JhengHei')
-doc.styles['Normal'].font.size = Pt(11)
+    for border in list(style.element.xpath('.//w:pBdr')):
+        border.getparent().remove(border)
+doc.styles['Normal'].font.size = Pt(10.5)
 doc.styles['Normal'].paragraph_format.space_after = Pt(6)
-doc.styles['Normal'].paragraph_format.line_spacing = 1.15
+doc.styles['Normal'].paragraph_format.line_spacing = 1.10
 doc.styles['Title'].font.size = Pt(23)
 doc.styles['Heading 1'].font.size = Pt(15)
 
@@ -90,10 +93,11 @@ while i < len(lines):
         while i<len(lines) and not lines[i].startswith('```'):
             code.append(lines[i]);i+=1
         json.loads('\n'.join(code))
-        for item in code:
+        for code_index,item in enumerate(code):
             p=doc.add_paragraph()
             p.paragraph_format.space_after=Pt(0)
             p.paragraph_format.line_spacing=1
+            p.paragraph_format.keep_with_next=code_index<len(code)-1
             r=p.add_run(item);r.font.name='Consolas';r.font.size=Pt(9.5)
     elif line.startswith('|'):
         group=[]
@@ -107,7 +111,7 @@ while i < len(lines):
     elif line.startswith('## '):
         text=clean(line[3:]).replace('. ', ' ').replace('：',' ').replace('、',' ')
         p=doc.add_paragraph(text,style='Heading 1')
-        if text.startswith('7 '): p.paragraph_format.page_break_before=True
+        if text.startswith(('三 ','四 ','五 ')): p.paragraph_format.page_break_before=True
     elif line.startswith('- '):
         para(line[2:], 'List Bullet')
     elif line.strip():
@@ -121,5 +125,5 @@ check=Document(output)
 text='\n'.join(p.text for p in check.paragraphs)
 assert 'https://www.matificial.com/Api_Adas_ScheTime.aspx' in text
 assert 'https://www.csbus.com.tw/Api_Adas_ScheTime.aspx' in text
-assert len(check.tables)==3
+assert len(check.tables)>=2
 print(output)

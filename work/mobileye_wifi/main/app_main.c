@@ -6,6 +6,8 @@
 #include "network.h"
 #include "cloud.h"
 #include "status_led.h"
+#include "web_ota.h"
+#include "remote_ota.h"
 #include "driver/twai.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
@@ -18,7 +20,7 @@ void app_main(void) {
  esp_err_t err=nvs_flash_init();
  // Do not silently erase credentials or settings if NVS is incompatible/full.
  ESP_ERROR_CHECK(err);ESP_ERROR_CHECK(status_led_init());ESP_ERROR_CHECK(config_init());ESP_ERROR_CHECK(clock_init());
- ESP_ERROR_CHECK(network_init());ESP_ERROR_CHECK(cloud_init());
+ ESP_ERROR_CHECK(network_init());ESP_ERROR_CHECK(remote_ota_init());ESP_ERROR_CHECK(cloud_init());
  app_config_t c=config_get();engine_config_t ec=config_engine(&c);
  uint64_t boot=((uint64_t)esp_random()<<32)|esp_random();engine_init(&engine,boot,&ec,cloud_enqueue,NULL);
  twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_15,GPIO_NUM_16,TWAI_MODE_NORMAL);
@@ -32,6 +34,7 @@ void app_main(void) {
  uint32_t version=c.version;
  uint32_t generation=network_generation();bool was_online=network_connected()&&c.upload_enabled;
  ESP_LOGI("mobileye","Live-only: no Flash event storage, offline upload or failed-request retry");
+ uint64_t health_due=clock_mono_ms()+30000;bool health_checked=false;
  for(;;) {
   c=config_get();bool online=network_connected()&&c.upload_enabled;uint32_t gen=network_generation();
   if(gen!=generation||online!=was_online) {
@@ -40,6 +43,7 @@ void app_main(void) {
   twai_message_t m;if(twai_receive(&m,pdMS_TO_TICKS(20))==ESP_OK && !m.extd&&!m.rtr)
    engine_feed(&engine,m.identifier,m.data,m.data_length_code,clock_mono_ms(),clock_epoch_ms());
   uint64_t now=clock_mono_ms();int64_t epoch=clock_epoch_ms();engine_tick(&engine,now,epoch);
+  if(!health_checked&&now>=health_due) {web_ota_health_confirm();remote_ota_confirm_boot();health_checked=true;}
   c=config_get();if(c.version!=version) {
    engine.config=config_engine(&c);version=c.version;
    heartbeat_due=now+c.heartbeat_interval_sec*1000ULL;

@@ -1,9 +1,14 @@
 # Mobileye Interpreter
 
-ESP32-S3 Mobileye CAN interpreter for the Waveshare ESP32-S3-RS485-CAN board,
-with an Android BLE receiver application.
+Current Wi-Fi firmware: **0.5.1**, ESP-IDF 5.3.1, Waveshare ESP32-S3-RS485-CAN.
+Signed remote OTA from 0.5.0 to 0.5.1 was verified on 2026-10-14 using a Douli response and Cubi HTTPS download.
 
-## Current implementation
+Current documents: [firmware guide](work/mobileye_wifi/README.md),
+[API specification](work/mobileye_wifi/API_SPEC.md),
+[Douli JSON guide 0.5.1](work/mobileye_wifi/斗立_JSON與警報格式_0.5.1.md).
+The BLE/Android project below is separate and retained for history; its storage and protocol rules do not apply to the Wi-Fi firmware.
+
+## Separate BLE implementation
 
 - Receives Mobileye CAN data at 500 kbit/s.
 - Decodes the configured AT35 V1 / V3.7a warning rules.
@@ -21,8 +26,8 @@ with an Android BLE receiver application.
 
 ## Repository layout
 
-- `work/mobileye_wifi`: Wi-Fi/HTTPS interpreter 0.2.0 for Waveshare ESP32-S3-RS485-CAN (ESP-IDF 5.3); compact adas.v2 periodic vehicle snapshots plus interval events, per-site sample_rate replies, 1024-record PSRAM buffers/site, and live-only single-attempt delivery. Wire-format migration requires receiver confirmation before flashing.
-- `work/mobileye_server`: Cubi Python receiver 0.2.0; accepts v1 and compact v2, stores samples separately from events, local-only dashboard/config CLI, and 2-second headway classification. V2 events with null start times cannot be reliably deduplicated without IDs.
+- `work/mobileye_wifi`: Wi-Fi/HTTPS interpreter 0.5.1; compact adas.v2, no count/ongoing fields, Mobileye error code and Wi-Fi heartbeat information, protected LAN management, local web OTA and signed remote OTA. Live-only single-attempt delivery, 1024 PSRAM records/site.
+- `work/mobileye_server`: Cubi receiver 0.2.1-ota-host with optional public firmware download route. Its event validator retains the earlier v2 format and is NOT yet compatible with all 0.5.1 compact events. Firmware hosting works independently of ingestion.
 - `firmware/esp32s3`: current ESP-IDF firmware.
 - `android/MobileyeDataReceiver`: current Android BLE receiver.
 - `docs/Mobileye_Interpreter_使用說明.md`: installation and operating guide.
@@ -38,11 +43,10 @@ The Wi-Fi project is separate from the existing BLE/Android implementation. See
 [Wi-Fi documentation](work/mobileye_wifi/README.md) and
 [Cubi receiver documentation](work/mobileye_server/README.md).
 
-Confirmed deployment uses exactly two destinations: primary Douli
-`https://www.matificial.com/Api_Adas_ScheTime.aspx`, secondary Cubi
-`https://lestercubi.tailbd3f34.ts.net/ingest/<private-key>`.
-CSBus is not used for this deployment. Set both URLs on the device setup page;
-the source defaults still retain the earlier CSBus/Matificial test pair.
+Current deployment uses exactly two ADAS destinations: CSBus
+`https://www.csbus.com.tw/Api_Adas_ScheTime.aspx` and Douli
+`https://www.matificial.com/Api_Adas_ScheTime.aspx`.
+Cubi `https://lestercubi.tailbd3f34.ts.net/` provides the tested firmware download; it is not a third ADAS destination. Only configured Matificial replies can trigger remote OTA.
 Never commit the actual Cubi key, Wi-Fi credentials, receiver data directory,
 or device Flash dumps. This repository update does not change device settings.
 

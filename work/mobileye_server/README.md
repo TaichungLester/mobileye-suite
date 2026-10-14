@@ -1,5 +1,9 @@
 # 辦公室 WSL ADAS 接收測試 server
 
+## 0.5.1 韌體配套
+
+接收器為0.2.1-ota-host，新增--firmware-dir公開指定.bin下載，管理頁仍只留本機。Cubi下載與斗立簽章遠端OTA已於2026-10-14實機通過；詳見CUBI_OTA下載設定.txt。接收器JSON驗證仍採舊v2，尚未完整相容0.5.1精簡事件，不能宣稱新版警報入庫可用。下方接收器規則為舊版。
+
 ## 最新版本0.2.0 事件與車況取樣
 
 支持adas.v2的sample_time_ms／sample／精簡data，同時保留舊adas.v1接收。取樣另存samples表，mac+取樣時間去重；警報用mac+code+事件開始時間識別，较新的取樣覆蓋舊快照。未校時沒有ID無法可靠去重，分別保留避免誤合併。
@@ -166,3 +170,10 @@ Windows登入後自動啟動WSL接收服務、Tailscale無人值守、資料匯�
 - https://tailscale.com/docs/features/tailscale-funnel
 
 本機測試只在開發電腦執行；辦公室WSL與外網Funnel須按上述步骤另行驗證。
+# 0.5.1 韌體配套說明
+
+此接收器版本為0.2.1-ota-host（獨立於模組韌體版號），新增--firmware-dir及公開/firmware/mobileye_wifi_<版本>.bin下載。只公開18080，18081管理頁不公開。詳見CUBI_OTA下載設定.txt。
+
+2026-10-14已驗證Cubi外網下載0.5.1完整檔案，斗立回覆簽章後模組成功更新。Cubi不是第三個ADAS站，也沒有OTA指令觸發權。
+
+重要：接收器事件驗證仍採舊v2，尚未完整相容0.5.1移除count/ongoing/duration_sec的新事件；本次修改只提供下載，不宣稱新版事件入庫可用。

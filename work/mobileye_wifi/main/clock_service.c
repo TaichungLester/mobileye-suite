@@ -1,6 +1,7 @@
 #include "clock_service.h"
 #include <time.h>
 #include <sys/time.h>
+#include <stdatomic.h>
 #include "driver/i2c_master.h"
 #include "esp_timer.h"
 #include "esp_sntp.h"
@@ -9,6 +10,9 @@ static i2c_master_dev_handle_t rtc;
 static uint64_t age_base,last_checkpoint;
 static int64_t saved_wall;
 static bool sntp_started,wall_adjusted;
+static atomic_bool network_synced;
+static void time_synced(struct timeval *tv) {(void)tv;atomic_store(&network_synced,true);}
+bool clock_network_synced(void) {return atomic_load(&network_synced);}
 uint64_t clock_mono_ms(void) {return esp_timer_get_time()/1000;}
 int64_t clock_epoch_ms(void) {struct timeval t;gettimeofday(&t,NULL);return t.tv_sec>=1704067200LL?(int64_t)t.tv_sec*1000+t.tv_usec/1000:0;}
 static int bcd(uint8_t v) {return (v>>4)*10+(v&15);}
@@ -31,7 +35,7 @@ esp_err_t clock_init(void) {
  }
  return ESP_OK;
 }
-void clock_start_sntp(void) {if(sntp_started) return;sntp_started=true;esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);esp_sntp_setservername(0,"pool.ntp.org");esp_sntp_setservername(1,"time.google.com");esp_sntp_init();}
+void clock_start_sntp(void) {if(sntp_started) return;sntp_started=true;esp_sntp_set_time_sync_notification_cb(time_synced);esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);esp_sntp_setservername(0,"pool.ntp.org");esp_sntp_setservername(1,"time.google.com");esp_sntp_init();}
 uint64_t clock_age_ms(void) {return age_base+clock_mono_ms();}
 void clock_age_floor(uint64_t v) {if(clock_age_ms()<v) age_base=v;}
 void clock_checkpoint(void) {

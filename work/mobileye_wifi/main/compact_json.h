@@ -6,6 +6,8 @@ static inline void compact_time(cJSON *j,const char *key,int64_t t,bool valid) {
 }
 static inline cJSON *compact_sample(const event_record_t *r) {
  cJSON *j=cJSON_CreateObject();
+ if(r->can_valid_mask&1) cJSON_AddBoolToObject(j,"front_vehicle_detected",r->front_vehicle_detected!=0);
+ else cJSON_AddNullToObject(j,"front_vehicle_detected");
  if(r->speed_valid) cJSON_AddNumberToObject(j,"speed_kph",r->speed_kph);else cJSON_AddNullToObject(j,"speed_kph");
  if(r->headway_valid) cJSON_AddNumberToObject(j,"headway_sec",r->headway_ds/10.0);else cJSON_AddNullToObject(j,"headway_sec");
  if(r->speed_valid&&r->headway_valid) cJSON_AddNumberToObject(j,"estimated_distance_m",round(r->speed_kph/3.6*(r->headway_ds/10.0)*100)/100);
@@ -16,18 +18,16 @@ static inline cJSON *compact_event(const event_record_t *r) {
  cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"code",event_code_name(r->code));
  compact_time(j,"start_time_ms",r->start_epoch_ms,r->time_valid);
  if(r->code==EV_HEARTBEAT) {
-  cJSON_AddBoolToObject(j,"can_received",r->can_valid_mask!=0);return j;
+  cJSON_AddBoolToObject(j,"can_received",r->can_valid_mask!=0);
+  if(r->can_valid_mask&1)cJSON_AddNumberToObject(j,"mobileye_error_code",r->mobileye_error_code);
+  else cJSON_AddNullToObject(j,"mobileye_error_code");
+  return j;
  }
- compact_time(j,"last_seen_time_ms",r->last_epoch_ms,r->time_valid);
- compact_time(j,"end_time_ms",r->last_epoch_ms,r->time_valid&&r->closed);
- cJSON_AddBoolToObject(j,"ongoing",!r->closed);
- cJSON_AddStringToObject(j,"end_reason",event_end_name(r->reason));
+ if(event_is_counted(r->code)) {
+  return j;
+ }
  event_add_metrics(j,r);cJSON_DeleteItemFromObjectCaseSensitive(j,"measurement_type");
- if(r->code==EV_HEADWAY_LOW) {
-  cJSON_AddNumberToObject(j,"headway_threshold_sec",r->threshold_ds/10.0);
-  if(r->min_headway_ds) cJSON_AddNumberToObject(j,"min_headway_sec",r->min_headway_ds/10.0);
-  else cJSON_AddNullToObject(j,"min_headway_sec");
- }
+ cJSON_DeleteItemFromObjectCaseSensitive(j,"duration_sec");
  if(r->code==EV_DEVICE_FAULT) cJSON_AddNumberToObject(j,"fault_bits",r->fault_bits);
  return j;
 }
@@ -42,6 +42,6 @@ static inline cJSON *compact_batch(const char *mac,uint32_t version,const event_
   cJSON_AddItemToObject(j,"sample",compact_sample(sample));
  }
  cJSON *data=cJSON_AddArrayToObject(j,"data");
- for(size_t i=0;i<count;i++) cJSON_AddItemToArray(data,compact_event(&events[i]));
+ for(size_t i=0;i<count;i++) if(events[i].code!=EV_HEADWAY_LOW) cJSON_AddItemToArray(data,compact_event(&events[i]));
  return j;
 }

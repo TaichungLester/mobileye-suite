@@ -1,0 +1,31 @@
+Cubi OTA韌體下載服務（2026-10-14）
+
+本更新包只新增公開韌體下載功能，不改動舊接收器JSON驗證／資料庫。
+不是OTA指令發送後台：目前模組僅接受斗立matificial的OTA回覆；Cubi只供下載。
+不要把私鑰、data/config.json、資料庫或其他資料放入firmware資料夾。
+
+一、辦公室WSL操作
+先停止舊server（Ctrl+C），把更新包解壓至Windows Downloads/cubi_ota_host。
+執行：
+cd ~/mobileye-server
+cp /mnt/c/Users/lestercubi/Downloads/cubi_ota_host/server.py ./
+cp /mnt/c/Users/lestercubi/Downloads/cubi_ota_host/test_firmware_host.py ./
+mkdir -p firmware
+cp /mnt/c/Users/lestercubi/Downloads/cubi_ota_host/mobileye_wifi_0.5.1.bin firmware/
+python3 -m unittest -v test_firmware_host.py
+python3 server.py --firmware-dir ./firmware
+
+保留既有data/與其token，不要重新初始化、不必修改Tailscale Funnel。
+若原server使用--data-dir或自訂port，啟動時保留原參數並加--firmware-dir。
+同樣只公開18080收件埠；18081管理頁不可公開。
+
+二、下載位置
+https://lestercubi.tailbd3f34.ts.net/firmware/mobileye_wifi_0.5.1.bin
+提供HTTP200、application/octet-stream、固定Content-Length、完整檔案；不使用chunked或重導。
+僅允許指定名稱格式的ESP32-S3 mobileye_wifi .bin，不開放資料夾列表或任意檔案。
+
+三、下一步
+先從外網下載檢查檔案SHA256一致，確認後才產生有時效的簽章JSON。
+簽章JSON交斗立，僅對28:84:85:56:8A:EC回覆；模組下載驗證後自動重啟。
+下載網址本身不會觸發OTA，將primary_url改為Cubi也不會讓Cubi取得OTA觸發權。
+這個server的接收器仍沿用舊JSON格式，新0.5.1事件接收相容性不在本下載更新包範圍內。
