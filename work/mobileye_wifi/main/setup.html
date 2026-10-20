@@ -39,7 +39,18 @@ function managementInfo(c){
 async function load(){const c=await call('/api/config');token=c.setup_token;$('status').textContent=`裝置 ${c.mac}｜Wi-Fi ${c.connected?'已連線':'未連線'}｜待送 ${c.pending_primary}/${c.pending_secondary}｜校時 ${c.time_valid?'完成':'未完成'}｜設定測試 ${c.wifi_test_result}`;otaMax=c.ota_max_bytes||0;$('firmware_info').textContent=`目前版本 ${c.firmware_version||'未知'}｜檔案上限 ${otaMax} bytes`;$('upload_firmware').disabled=uploading||!token||!otaMax||c.testing||c.ota_busy;$('remote_ota_status').textContent=c.remote_ota?`遠端授權 ${c.remote_ota.enabled?'啟用':'關閉'}｜${c.remote_ota.state}｜序號 ${c.remote_ota.sequence}｜${c.remote_ota.error||''}`:'目前版本無遠端更新';$('save_remote_ota').disabled=uploading||!c.remote_ota;return c;}
 load().then(c=>{managementInfo(c);$('ssid').value=c.ssid;$('vehicle_no').value=c.vehicle_no||'';fields.forEach(f=>$(f).value=c[f]);urlFields.forEach(f=>$(f).value=c[f]);$('upload_enabled').checked=c.upload_enabled;$('remote_ota_enabled').checked=!!c.remote_ota?.enabled;$('save_urls').disabled=false;$('save_vehicle').disabled=false;}).catch(e=>$('message').textContent=e.message);
 $('save_vehicle').onclick=async()=>{const b=$('save_vehicle');try{const v=$('vehicle_no').value.trim();if(new TextEncoder().encode(v).length>32||/[\x00-\x1f\x7f]/.test(v))throw Error('車號最多32 UTF-8 bytes，不可含控制字元');b.disabled=true;const saved=await call('/api/config',{vehicle_no:v});$('vehicle_no').value=saved.vehicle_no||'';$('message').textContent='車號已保存，新事件開始使用';}catch(e){$('message').textContent=e.message;}finally{b.disabled=false;}};
-$('scan').onclick=async()=>{try{const list=await call('/api/scan');$('networks').replaceChildren();list.forEach(a=>{const o=document.createElement('option');o.value=a.ssid;o.textContent=`${a.ssid} (${a.rssi} dBm)`;$('networks').append(o);});if(list.length)$('ssid').value=list[0].ssid;}catch(e){$('message').textContent=e.message;}};
+$('scan').onclick=async()=>{
+ $('scan').disabled=true;$('message').textContent='搜尋中，請稍候…';
+ try{
+  const list=await call('/api/scan');if(!Array.isArray(list))throw new Error('搜尋回覆異常，請重試或手動輸入 AP 名稱。');
+  const visible=list.filter(a=>typeof a.ssid==='string'&&a.ssid.length>0);
+  $('networks').replaceChildren();
+  visible.forEach(a=>{const o=document.createElement('option');o.value=a.ssid;o.textContent=`${a.ssid} (${a.rssi} dBm)`;$('networks').append(o);});
+  if(visible.length){$('ssid').value=visible[0].ssid;$('message').textContent=`找到 ${visible.length} 個 Wi-Fi，請選擇 AP。`;}
+  else {const o=document.createElement('option');o.value='';o.textContent='未找到可顯示名稱的 Wi-Fi';$('networks').append(o);$('message').textContent='沒有搜尋到可顯示名稱的 2.4 GHz Wi-Fi；可直接輸入 AP 名稱與密碼。';}
+ }catch(e){$('message').textContent='搜尋失敗：'+e.message+'；可重試或直接輸入 AP 名稱與密碼。';}
+ finally{$('scan').disabled=false;}
+};
 $('networks').onchange=()=>$('ssid').value=$('networks').value;
 $('connect').onclick=async()=>{try{await call('/api/wifi',{ssid:$('ssid').value,password:$('password').value});$('password').value='';$('message').textContent='測試中，請查看上方連線狀態。';}catch(e){$('message').textContent=e.message;}};
 $('save').onclick=async()=>{try{const c={upload_enabled:$('upload_enabled').checked};fields.forEach(f=>c[f]=Number($(f).value));await call('/api/config',c);$('message').textContent='傳送設定已保存';}catch(e){$('message').textContent=e.message;}};

@@ -1,5 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
+#define ADAS_FACTORY_WIFI_SSID "test-factory-ap"
+#define ADAS_FACTORY_WIFI_PASSWORD "test-factory-password"
 #include "../main/config.c"
 static unsigned char saved[sizeof(app_config_t)];
 static bool exists,fail_save;
@@ -14,6 +16,8 @@ static esp_err_t apply(const char *text,bool remote) {cJSON *j=cJSON_Parse(text)
 static esp_err_t reply(const char *text,unsigned site,const char *url) {cJSON *j=cJSON_Parse(text);assert(j);esp_err_t err=config_apply_reply(j,site,url);cJSON_Delete(j);return err;}
 int main(void) {
  assert(config_init()==ESP_OK);assert(config_get().heartbeat_interval_sec==300);
+ assert(!strcmp(config_get().ssid,ADAS_FACTORY_WIFI_SSID));
+ assert(!strcmp(config_get().password,ADAS_FACTORY_WIFI_PASSWORD));
  assert(apply("{\"version\":2,\"headway_threshold_sec\":1.2}",true)==ESP_OK);
  assert(config_get().threshold_ds==12);
  assert(apply("{\"version\":2,\"headway_threshold_sec\":1.4}",true)==ESP_OK);assert(config_get().threshold_ds==12);
@@ -24,7 +28,7 @@ int main(void) {
  assert(config_get().version==2);
  puts("PASS version gating / fractional and out-of-range settings rejected atomically");
  assert(apply("{\"version\":3,\"ssid\":\"evil\",\"primary_url\":\"https://evil\",\"upload_enabled\":false}",true)==ESP_OK);
- assert(!config_get().ssid[0]&&config_get().upload_enabled);
+ assert(!strcmp(config_get().ssid,ADAS_FACTORY_WIFI_SSID)&&config_get().upload_enabled);
  assert(strcmp(config_get().endpoint[0],"https://www.csbus.com.tw/Api_Adas_ScheTime.aspx")==0);
  puts("PASS remote credentials / destination / upload switch ignored");
  fail_save=true;assert(apply("{\"version\":4,\"headway_threshold_sec\":1.4}",true)!=ESP_OK);

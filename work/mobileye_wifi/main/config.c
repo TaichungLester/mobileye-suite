@@ -1,4 +1,5 @@
 #include "config.h"
+#include "wifi_defaults.h"
 #include <math.h>
 #include <string.h>
 #include "nvs.h"
@@ -36,7 +37,13 @@ esp_err_t config_init(void) {
  app_config_t saved={0}; size_t len=sizeof(saved); err=nvs_get_blob(n,"config",&saved,&len);
  if(err==ESP_OK && (len==524||len==560)) saved.secondary_upload_interval_sec=saved.upload_interval_sec;
  if(err==ESP_OK && (len==sizeof(saved)||len==524||len==560) && valid(&saved)) current=saved;
- nvs_close(n); return ESP_OK;
+ nvs_close(n);
+ // Saved credentials always win; defaults apply only when no SSID is configured.
+ if(!current.ssid[0]) {
+  strcpy(current.ssid,ADAS_FACTORY_WIFI_SSID);
+  strcpy(current.password,ADAS_FACTORY_WIFI_PASSWORD);
+ }
+ return ESP_OK;
 }
 app_config_t config_get(void) { xSemaphoreTake(lock,portMAX_DELAY); app_config_t c=current; xSemaphoreGive(lock); return c; }
 static bool integer(const cJSON *o,const char *key,uint32_t *dst) {

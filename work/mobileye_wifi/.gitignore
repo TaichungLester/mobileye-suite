@@ -2,6 +2,7 @@
 /managed_components/
 /backups/
 /releases/
+/main/wifi_defaults_private.h
 **/*private*.pem
 **/*private*.key
 /sdkconfig.old

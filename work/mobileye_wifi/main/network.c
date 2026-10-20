@@ -171,14 +171,16 @@ static esp_err_t scan(httpd_req_t *req) {
  bool paused=!network_connected();
  scanning=true;
  if(paused) {esp_wifi_disconnect();xEventGroupClearBits(events,CONNECTED);}
- wifi_scan_config_t scan_cfg={0};esp_err_t err=esp_wifi_scan_start(&scan_cfg,true);
+ wifi_scan_config_t scan_cfg={.show_hidden=true};esp_err_t err=esp_wifi_scan_start(&scan_cfg,true);
  scanning=false;
  if(paused) connect_configured();
  if(err!=ESP_OK) return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Wi-Fi scan failed");
  uint16_t count=20;wifi_ap_record_t *list=calloc(count,sizeof(*list));if(!list) return ESP_ERR_NO_MEM;
  err=esp_wifi_scan_get_ap_records(&count,list);cJSON *j=cJSON_CreateArray();
  if(err==ESP_OK) for(int i=0;i<count;i++) {cJSON *a=cJSON_CreateObject();cJSON_AddStringToObject(a,"ssid",(char*)list[i].ssid);cJSON_AddNumberToObject(a,"rssi",list[i].rssi);cJSON_AddBoolToObject(a,"secured",list[i].authmode!=WIFI_AUTH_OPEN);cJSON_AddItemToArray(j,a);}
- free(list);return json_response(req,j);
+ free(list);
+ if(err!=ESP_OK){cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Wi-Fi scan results unavailable; retry or enter SSID manually");}
+ return json_response(req,j);
 }
 static esp_err_t set_wifi(httpd_req_t *req) {
  if(!allowed(req,true)) return ESP_OK;
@@ -262,7 +264,8 @@ esp_err_t network_init(void) {
  snprintf(token,sizeof(token),"%08lx%08lx%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random());
  ESP_ERROR_CHECK(esp_netif_set_hostname(sta_netif,hostname));
  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
- app_config_t c=config_get();if(!c.ssid[0]) enable_ap();
+ // Boot only as a station. Setup AP is opened exclusively by holding BOOT.
+ app_config_t c=config_get();
  wifi_config_t s={0};strcpy((char*)s.sta.ssid,c.ssid);strcpy((char*)s.sta.password,c.password);ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA,&s));
  ESP_ERROR_CHECK(esp_wifi_start());
  ESP_ERROR_CHECK(admin_auth_init(ap_name));

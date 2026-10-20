@@ -51,7 +51,7 @@ def table(lines):
     if len(rows[0]) == 2:
         widths = [2.05, 5.05]
     elif len(rows[0]) == 3:
-        widths = [1.55, 1.3, 4.25]
+        widths = [1.65, 3.5, 1.95] if rows[0][0]=='code' else [1.55, 1.3, 4.25]
     else:
         widths = [2.0, 2.9, .9, 1.3]
     for c,w in zip(t.columns,widths): c.width = Inches(w)
@@ -64,6 +64,8 @@ def table(lines):
             p.paragraph_format.space_after = Pt(4)
             p.paragraph_format.space_before = Pt(4)
             p.paragraph_format.line_spacing = 1.08
+            grid = OxmlElement('w:snapToGrid');grid.set(qn('w:val'),'0')
+            p._p.get_or_add_pPr().append(grid)
             r = p.add_run(value);r.font.size = Pt(10)
             if i == 0: r.bold = True
             props = cell._tc.get_or_add_tcPr()
@@ -111,7 +113,7 @@ while i < len(lines):
     elif line.startswith('## '):
         text=clean(line[3:]).replace('. ', ' ').replace('：',' ').replace('、',' ')
         p=doc.add_paragraph(text,style='Heading 1')
-        if text.startswith(('三 ','四 ','五 ')): p.paragraph_format.page_break_before=True
+        if text.startswith(('三 ','四 ','五 ','八 ')): p.paragraph_format.page_break_before=True
     elif line.startswith('- '):
         para(line[2:], 'List Bullet')
     elif line.strip():
