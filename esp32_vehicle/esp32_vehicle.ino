@@ -22,7 +22,7 @@
  *    Once the speed message is known, the XL2515 hardware filters pass only that message (a passenger-car bus
  *    carries ~1800 frames/s; with 2 RX buffers the speed frame was occasionally lost -> momentary 0 km/h).
  *  - Vehicle speed older than 500 ms -> 0 km/h is sent (never a stale or default speed).
- *  - Gyro: LSM6DSO on the SH1.0 port (I2C, SDA IO1, SCL IO2, 0x6A/0x6B), 104 Hz, +-250 dps (8.75 mdps/LSB = the
+ *  - Gyro: LSM6DSO on the SH1.0 port (I2C 100 kHz, IO1/IO2 in either order, 0x6A/0x6B), 104 Hz, +-250 dps (8.75 mdps/LSB = the
  *    Mobileye 0x703 scale). Any mounting orientation: while still (vehicle speed 0, or no vehicle data and a quiet
  *    gyro) the accelerometer gives "up" and the gyro bias is re-zeroed; yaw = (gyro - bias) . up, positive = left.
  *    Output like the ME8 (measured 2026-10-16): 0x703 bytes 1-2 = -yaw/0.00875 (roll 3-4, pitch 5-6 likewise),
@@ -51,7 +51,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.1.2"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -243,7 +243,8 @@ static void imuInit() {
   const uint8_t pins[2][2] = {{IMU_SDA, IMU_SCL}, {IMU_SCL, IMU_SDA}};   // the SH1.0 pin order differs between boards
   const uint8_t addrs[2] = {0x6A, 0x6B};
   for (auto &pp : pins) {
-    Wire.end(); Wire.begin(pp[0], pp[1], 400000); Wire.setTimeOut(20);
+    // 100 kHz: at 400 kHz the YRTEK LSM6DSO module (level shifter + cable) failed init while a 100 kHz scan worked
+    Wire.end(); Wire.begin(pp[0], pp[1], 100000); Wire.setTimeOut(20);
     for (uint8_t a : addrs) {
       g_imuAddr = a; uint8_t who = 0;
       if (imuReadN(0x0F, &who, 1) && imuWhoOk(who)) {
