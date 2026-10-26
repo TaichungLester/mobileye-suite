@@ -28,7 +28,8 @@
  *    Output like the ME8 (measured 2026-10-16): 0x703 bytes 1-2 = -yaw/0.00875 (roll 3-4, pitch 5-6 likewise),
  *    0x760 byte1 = 0xEF (gyro available), 0x760 bytes 5-6 = +yaw/0.00875.
  *    No IMU, or not calibrated yet: 0x703 replays the recorded ME6 sequence and 0x760 says gyro not available.
- *    "Z" forces a re-zero now (only do it while the vehicle is standing still).
+ *    "Z" forces a re-zero now (only do it while the vehicle is standing still). "I" scans the I2C bus.
+ *    Not found at boot -> retried every 5 s (hot-plug); SDA/SCL tried in both orders; LSM6DS3/DSL accepted too.
  *
  * USB serial (115200) test interface, one command per line; every test expires after 120 s:
  *   ?          one-line JSON status
@@ -50,7 +51,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.1.1"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -102,7 +103,8 @@ static uint32_t g_pId = 0; static uint8_t g_pByte = 0; static float g_pScale = 0
 
 // ---- IMU (LSM6DSO) ----
 static bool     g_imu = false, g_imuCal = false;
-static uint8_t  g_imuAddr = 0, g_imuWho = 0;
+static uint8_t  g_imuAddr = 0, g_imuWho = 0, g_imuSda = IMU_SDA, g_imuScl = IMU_SCL;
+static uint32_t g_imuRetry = 0;
 static uint32_t g_imuNext = 0, g_imuErr = 0, g_imuCalCount = 0, g_imuLastCal = 0;
 static float    g_bias[3] = {0, 0, 0};           // gyro bias, LSB
 static float    g_up[3] = {0, 0, 1}, g_e1[3] = {1, 0, 0}, g_e2[3] = {0, 1, 0};   // up + horizontal basis (sensor frame)
@@ -235,21 +237,46 @@ static void normalize(float *v) { float m = sqrtf(v[0] * v[0] + v[1] * v[1] + v[
 static void cross(const float *a, const float *b, float *o) { o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0]; }
 static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
+static bool imuWhoOk(uint8_t w) { return w == 0x6C || w == 0x6A || w == 0x69; }   // LSM6DSO/DSOX, LSM6DSL, LSM6DS3: same registers used here
+
 static void imuInit() {
-  Wire.begin(IMU_SDA, IMU_SCL, 400000);
+  const uint8_t pins[2][2] = {{IMU_SDA, IMU_SCL}, {IMU_SCL, IMU_SDA}};   // the SH1.0 pin order differs between boards
   const uint8_t addrs[2] = {0x6A, 0x6B};
-  for (uint8_t a : addrs) {
-    g_imuAddr = a; uint8_t who = 0;
-    if (imuReadN(0x0F, &who, 1) && who == 0x6C) {        // WHO_AM_I: LSM6DSO / LSM6DSOX
-      g_imuWho = who;
-      imuWrite(0x12, 0x01); delay(20);                    // CTRL3_C: software reset
-      g_imu = imuWrite(0x12, 0x44)                        // BDU + address auto-increment
-           && imuWrite(0x10, 0x40)                        // CTRL1_XL: 104 Hz, +-2 g
-           && imuWrite(0x11, 0x40);                       // CTRL2_G : 104 Hz, +-250 dps
-      if (g_imu) return;
+  for (auto &pp : pins) {
+    Wire.end(); Wire.begin(pp[0], pp[1], 400000); Wire.setTimeOut(20);
+    for (uint8_t a : addrs) {
+      g_imuAddr = a; uint8_t who = 0;
+      if (imuReadN(0x0F, &who, 1) && imuWhoOk(who)) {
+        g_imuWho = who; g_imuSda = pp[0]; g_imuScl = pp[1];
+        imuWrite(0x12, 0x01); delay(20);                  // CTRL3_C: software reset
+        g_imu = imuWrite(0x12, 0x44)                      // BDU + address auto-increment
+             && imuWrite(0x10, 0x40)                      // CTRL1_XL: 104 Hz, +-2 g
+             && imuWrite(0x11, 0x40);                     // CTRL2_G : 104 Hz, +-250 dps
+        if (g_imu) { g_imuErr = 0; return; }
+      }
     }
   }
-  g_imuAddr = 0;
+  g_imuAddr = 0; g_imuWho = 0;
+}
+
+static void imuScan() {
+  const uint8_t pins[2][2] = {{IMU_SDA, IMU_SCL}, {IMU_SCL, IMU_SDA}};
+  Serial.print("{\"i2c\":[");
+  bool first = true;
+  for (auto &pp : pins) {
+    Wire.end(); Wire.begin(pp[0], pp[1], 100000); Wire.setTimeOut(20);
+    for (uint8_t a = 0x08; a < 0x78; a++) {
+      Wire.beginTransmission(a);
+      if (Wire.endTransmission() == 0) {
+        uint8_t who = 0xFF; Wire.beginTransmission(a); Wire.write(0x0F);
+        if (Wire.endTransmission(false) == 0 && Wire.requestFrom((int)a, 1) == 1) who = Wire.read();
+        Serial.printf("%s{\"sda\":%u,\"scl\":%u,\"addr\":\"%02X\",\"who\":\"%02X\"}", first ? "" : ",", pp[0], pp[1], a, who);
+        first = false;
+      }
+    }
+  }
+  Serial.println("]}");
+  g_imu = false; g_imuCal = false; imuInit();              // restore the normal setup
 }
 
 static void setUp(const float *acc) {   // acc = specific force at rest = +1 g pointing up
@@ -260,7 +287,8 @@ static void setUp(const float *acc) {   // acc = specific force at rest = +1 g p
 }
 
 static void imuPoll() {
-  if (!g_imu || !due(g_imuNext)) return;
+  if (!g_imu) { if (due(g_imuRetry)) { g_imuRetry = millis() + 5000; imuInit(); } return; }   // hot-plug / lost sensor
+  if (!due(g_imuNext)) return;
   g_imuNext = millis() + 9;
   uint8_t st = 0; if (!imuReadN(0x1E, &st, 1)) { if (++g_imuErr > 50) g_imu = false; return; }
   if (!(st & 0x02)) return;                                // no new gyro sample yet
@@ -366,13 +394,13 @@ static void status() {
   Serial.printf("{\"fw\":\"" FW_VERSION "\",\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,\"savedMask\":%u,\"ready\":%d,\"live\":%u,"
                 "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"filtered\":%d,\"ack\":%d},"
                 "\"prof\":{\"en\":%d,\"id\":\"%lX\",\"ext\":%d,\"byte\":%u,\"be\":%d,\"scale\":%g},"
-                "\"imu\":{\"ok\":%d,\"addr\":\"%02X\",\"cal\":%d,\"cals\":%lu,\"calAge\":%lu,\"yaw\":%.2f,\"roll\":%.2f,\"pitch\":%.2f,\"up\":[%.2f,%.2f,%.2f],\"bias\":[%.2f,%.2f,%.2f]},"
+                "\"imu\":{\"ok\":%d,\"addr\":\"%02X\",\"who\":\"%02X\",\"sda\":%u,\"cal\":%d,\"cals\":%lu,\"calAge\":%lu,\"yaw\":%.2f,\"roll\":%.2f,\"pitch\":%.2f,\"up\":[%.2f,%.2f,%.2f],\"bias\":[%.2f,%.2f,%.2f]},"
                 "\"out\":{\"speed\":%u,\"blink\":%u},\"test\":{\"speed\":%d,\"blink\":%d,\"disp\":\"%02X %02X\"},\"rx1\":%lu,\"tx1\":%lu,\"uptime\":%lu}\n",
     g_master, foreignMaster(), g_jb123[0], g_jb123[1], g_jb123[2], g_jb123[3], g_jb123[4], g_jb123[5], g_jb123[6], g_jb123[7],
     jbFresh && !(g_jb123[7] & 0x80) && (g_jb123[7] & 0x3F) == (g_stickyMask & 0x3F), g_stickyMask, g_savedMask, g_ready, liveMask(),
     g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehFiltered, g_vehAck,
     g_pEn, (unsigned long)g_pId, g_pExt, g_pByte, g_pBE, g_pScale,
-    g_imu, g_imuAddr, g_imuCal, g_imuCalCount, g_imuLastCal ? (millis() - g_imuLastCal) / 1000 : 0, g_yaw, g_roll, g_pitch,
+    g_imu, g_imuAddr, g_imuWho, g_imuSda, g_imuCal, g_imuCalCount, g_imuLastCal ? (millis() - g_imuLastCal) / 1000 : 0, g_yaw, g_roll, g_pitch,
     g_up[0], g_up[1], g_up[2], g_bias[0] * GYRO_DPS_PER_LSB, g_bias[1] * GYRO_DPS_PER_LSB, g_bias[2] * GYRO_DPS_PER_LSB,
     outSpeed(), outBlink(), g_testSpeed, g_testBlink, g_disp[0], g_disp[1], g_rx1, g_tx1, millis() / 1000);
 }
@@ -388,6 +416,7 @@ static void handleLine(String l) {
     case 'D': { int sp = a.indexOf(' '); g_disp[0] = strtoul(a.c_str(), nullptr, 16); g_disp[1] = sp > 0 ? strtoul(a.substring(sp + 1).c_str(), nullptr, 16) : 0;
                 g_dispUntil = until; if (!g_disp[0] && !g_disp[1]) g_dispClearUntil = millis() + 1500; break; }
     case 'L': g_log = a.toInt() != 0; break;
+    case 'I': imuScan(); break;
     case 'Z': g_forceCal = true; memset(g_wG, 0, sizeof g_wG); memset(g_wG2, 0, sizeof g_wG2); memset(g_wA, 0, sizeof g_wA); g_wN = 0; break;
     case 'M': g_savedMask = strtoul(a.c_str(), nullptr, 16) & 0x3F; if (g_savedMask) g_savedMask |= 0x01;
               g_prefs.putUChar("mask", g_savedMask);
@@ -415,7 +444,7 @@ static void handleLine(String l) {
                      g_prefs.putUChar("vcfg", g_vehCfg); g_prefs.putBool("vforce", g_vehForced); }
               break;
     case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); break;   // filters reopen, re-applied on next speed frame
-    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto M <hex>|0 Z\"}"); return;
+    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto M <hex>|0 Z I\"}"); return;
   }
   status();
 }
