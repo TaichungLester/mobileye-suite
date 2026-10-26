@@ -259,21 +259,18 @@ static void imuInit() {
   for (auto &pp : pins) {
     Wire.end(); i2cBusClear(pp[0], pp[1]);
     bool b = Wire.begin((int)pp[0], (int)pp[1], (uint32_t)100000); Wire.setTimeOut(20); delay(2);
-    if (g_imuDbg) Serial.printf("{\"imuInit\":\"pins sda=%u scl=%u begin=%d\"}
-", pp[0], pp[1], b);
+    if (g_imuDbg) Serial.printf("{\"imuInit\":\"pins sda=%u scl=%u begin=%d\"}\n", pp[0], pp[1], b);
     for (uint8_t a : addrs) {
       g_imuAddr = a; uint8_t who = 0;
       bool pr = probe(a);
       bool rd = pr && (imuReadN(0x0F, &who, 1) || imuReadN(0x0F, &who, 1));
-      if (g_imuDbg) Serial.printf("{\"imuInit\":\"addr %02X probe=%d whoRead=%d who=%02X\"}
-", a, pr, rd, who);
+      if (g_imuDbg) Serial.printf("{\"imuInit\":\"addr %02X probe=%d whoRead=%d who=%02X\"}\n", a, pr, rd, who);
       if (!rd || !imuWhoOk(who)) continue;
       g_imuWho = who; g_imuSda = pp[0]; g_imuScl = pp[1];
       imuWrite(0x12, 0x01); delay(30);                    // CTRL3_C: software reset (may NACK while resetting)
       bool w1 = wr3(0x12, 0x44), w2 = wr3(0x10, 0x40), w3 = wr3(0x11, 0x40);   // BDU+IF_INC, XL 104 Hz 2 g, G 104 Hz 250 dps
       uint8_t c2 = 0; bool rb = imuReadN(0x11, &c2, 1);
-      if (g_imuDbg) Serial.printf("{\"imuInit\":\"writes %d%d%d readback CTRL2_G=%02X (%d)\"}
-", w1, w2, w3, c2, rb);
+      if (g_imuDbg) Serial.printf("{\"imuInit\":\"writes %d%d%d readback CTRL2_G=%02X (%d)\"}\n", w1, w2, w3, c2, rb);
       g_imu = w1 && w2 && w3 && rb && c2 == 0x40;
       if (g_imu) { g_imuErr = 0; g_imuCal = false; return; }
     }
