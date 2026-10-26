@@ -51,7 +51,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.1.3"
+#define FW_VERSION "1.1.4"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -241,23 +241,41 @@ static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * 
 
 static bool imuWhoOk(uint8_t w) { return w == 0x6C || w == 0x6A || w == 0x69; }   // LSM6DSO/DSOX, LSM6DSL, LSM6DS3: same registers used here
 
+static bool g_imuDbg = false;
+// probing the wrong SDA/SCL order clocks garbage into the sensor and the first transaction on the right pins then
+// fails (1.1.0-1.1.3: the scan found the LSM6DSO but init, which tried 0x6A first, did not). So: free the bus with 9
+// clocks after every pin change and retry each step.
+static void i2cBusClear(uint8_t sda, uint8_t scl) {
+  pinMode(sda, INPUT_PULLUP); pinMode(scl, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9; i++) { digitalWrite(scl, LOW); delayMicroseconds(10); digitalWrite(scl, HIGH); delayMicroseconds(10); }
+  pinMode(sda, OUTPUT_OPEN_DRAIN); digitalWrite(sda, LOW); delayMicroseconds(10); digitalWrite(sda, HIGH); delayMicroseconds(10);   // STOP
+}
+static bool probe(uint8_t a) { for (int t = 0; t < 3; t++) { Wire.beginTransmission(a); if (Wire.endTransmission(true) == 0) return true; delay(2); } return false; }
+static bool wr3(uint8_t reg, uint8_t v) { for (int t = 0; t < 3; t++) { if (imuWrite(reg, v)) return true; delay(2); } return false; }
+
 static void imuInit() {
   const uint8_t pins[2][2] = {{IMU_SDA, IMU_SCL}, {IMU_SCL, IMU_SDA}};   // the SH1.0 pin order differs between boards
   const uint8_t addrs[2] = {0x6A, 0x6B};
   for (auto &pp : pins) {
-    // 100 kHz: at 400 kHz the YRTEK LSM6DSO module (level shifter + cable) failed init while a 100 kHz scan worked
-    Wire.end(); Wire.begin(pp[0], pp[1], 100000); Wire.setTimeOut(20);
+    Wire.end(); i2cBusClear(pp[0], pp[1]);
+    bool b = Wire.begin((int)pp[0], (int)pp[1], (uint32_t)100000); Wire.setTimeOut(20); delay(2);
+    if (g_imuDbg) Serial.printf("{\"imuInit\":\"pins sda=%u scl=%u begin=%d\"}
+", pp[0], pp[1], b);
     for (uint8_t a : addrs) {
       g_imuAddr = a; uint8_t who = 0;
-      Wire.beginTransmission(a); if (Wire.endTransmission(true) != 0) continue;   // probe with a stop first
-      if (imuReadN(0x0F, &who, 1) && imuWhoOk(who)) {
-        g_imuWho = who; g_imuSda = pp[0]; g_imuScl = pp[1];
-        imuWrite(0x12, 0x01); delay(20);                  // CTRL3_C: software reset
-        g_imu = imuWrite(0x12, 0x44)                      // BDU + address auto-increment
-             && imuWrite(0x10, 0x40)                      // CTRL1_XL: 104 Hz, +-2 g
-             && imuWrite(0x11, 0x40);                     // CTRL2_G : 104 Hz, +-250 dps
-        if (g_imu) { g_imuErr = 0; return; }
-      }
+      bool pr = probe(a);
+      bool rd = pr && (imuReadN(0x0F, &who, 1) || imuReadN(0x0F, &who, 1));
+      if (g_imuDbg) Serial.printf("{\"imuInit\":\"addr %02X probe=%d whoRead=%d who=%02X\"}
+", a, pr, rd, who);
+      if (!rd || !imuWhoOk(who)) continue;
+      g_imuWho = who; g_imuSda = pp[0]; g_imuScl = pp[1];
+      imuWrite(0x12, 0x01); delay(30);                    // CTRL3_C: software reset (may NACK while resetting)
+      bool w1 = wr3(0x12, 0x44), w2 = wr3(0x10, 0x40), w3 = wr3(0x11, 0x40);   // BDU+IF_INC, XL 104 Hz 2 g, G 104 Hz 250 dps
+      uint8_t c2 = 0; bool rb = imuReadN(0x11, &c2, 1);
+      if (g_imuDbg) Serial.printf("{\"imuInit\":\"writes %d%d%d readback CTRL2_G=%02X (%d)\"}
+", w1, w2, w3, c2, rb);
+      g_imu = w1 && w2 && w3 && rb && c2 == 0x40;
+      if (g_imu) { g_imuErr = 0; g_imuCal = false; return; }
     }
   }
   g_imuAddr = 0; g_imuWho = 0;
@@ -268,7 +286,7 @@ static void imuScan() {
   Serial.print("{\"i2c\":[");
   bool first = true;
   for (auto &pp : pins) {
-    Wire.end(); Wire.begin(pp[0], pp[1], 100000); Wire.setTimeOut(20);
+    Wire.end(); i2cBusClear(pp[0], pp[1]); Wire.begin((int)pp[0], (int)pp[1], (uint32_t)100000); Wire.setTimeOut(20);
     for (uint8_t a = 0x08; a < 0x78; a++) {
       Wire.beginTransmission(a);
       if (Wire.endTransmission() == 0) {
@@ -280,7 +298,7 @@ static void imuScan() {
     }
   }
   Serial.println("]}");
-  g_imu = false; g_imuCal = false; imuInit();              // restore the normal setup
+  g_imu = false; g_imuCal = false; g_imuDbg = true; imuInit(); g_imuDbg = false;   // restore the normal setup, verbosely
 }
 
 static void setUp(const float *acc) {   // acc = specific force at rest = +1 g pointing up
