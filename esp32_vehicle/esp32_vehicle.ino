@@ -51,7 +51,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.1.4"
+#define FW_VERSION "1.1.5"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -113,6 +113,7 @@ static double   g_accY = 0, g_accR = 0, g_accP = 0; static int g_accN = 0;
 // stillness window
 static double   g_wG[3], g_wG2[3], g_wA[3]; static int g_wN = 0; static uint32_t g_wStart = 0;
 static bool     g_forceCal = false;
+static bool     g_yStream = false;               // "Y 1": print "y <ms> <yaw> <roll> <pitch> <cal> <upx> <upy> <upz>" every 74 ms (deg/s, left +)
 
 // ---- test overrides (serial / phone), all expire ----
 static int      g_testSpeed = -1; static uint32_t g_testSpeedUntil = 0;
@@ -388,6 +389,7 @@ static void masterBurst() {
   bool imuOut = g_imu && g_imuCal;
   if (imuOut && g_accN) { g_yaw = g_accY / g_accN; g_roll = g_accR / g_accN; g_pitch = g_accP / g_accN; g_accY = g_accR = g_accP = 0; g_accN = 0; }
   int16_t y = toRaw(g_yaw), r = toRaw(g_roll), pt = toRaw(g_pitch);
+  if (g_yStream) Serial.printf("y %lu %.3f %.3f %.3f %d %.2f %.2f %.2f\n", millis(), g_yaw, g_roll, g_pitch, imuOut, g_up[0], g_up[1], g_up[2]);
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
     if (f.id == 0x760) {
@@ -436,6 +438,7 @@ static void handleLine(String l) {
                 g_dispUntil = until; if (!g_disp[0] && !g_disp[1]) g_dispClearUntil = millis() + 1500; break; }
     case 'L': g_log = a.toInt() != 0; break;
     case 'I': imuScan(); break;
+    case 'Y': g_yStream = a.toInt() != 0; break;
     case 'Z': g_forceCal = true; memset(g_wG, 0, sizeof g_wG); memset(g_wG2, 0, sizeof g_wG2); memset(g_wA, 0, sizeof g_wA); g_wN = 0; break;
     case 'M': g_savedMask = strtoul(a.c_str(), nullptr, 16) & 0x3F; if (g_savedMask) g_savedMask |= 0x01;
               g_prefs.putUChar("mask", g_savedMask);
