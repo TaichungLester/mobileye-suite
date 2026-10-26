@@ -51,7 +51,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.1.2"
+#define FW_VERSION "1.1.3"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -227,8 +227,10 @@ static uint8_t outBlink() { if (g_testBlink >= 0) return g_testBlink; return veh
 // ---------------- IMU ----------------
 static bool imuWrite(uint8_t reg, uint8_t v) { Wire.beginTransmission(g_imuAddr); Wire.write(reg); Wire.write(v); return Wire.endTransmission() == 0; }
 static bool imuReadN(uint8_t reg, uint8_t *buf, int n) {
+  // write the register address WITH a stop, then read: a failed repeated-start (endTransmission(false)) leaves the
+  // arduino-esp32 I2C driver locked, so probing the wrong SDA/SCL order first broke every later access (v1.1.0-1.1.2)
   Wire.beginTransmission(g_imuAddr); Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.endTransmission(true) != 0) return false;
   if (Wire.requestFrom((int)g_imuAddr, n) != n) return false;
   for (int i = 0; i < n; i++) buf[i] = Wire.read();
   return true;
@@ -247,6 +249,7 @@ static void imuInit() {
     Wire.end(); Wire.begin(pp[0], pp[1], 100000); Wire.setTimeOut(20);
     for (uint8_t a : addrs) {
       g_imuAddr = a; uint8_t who = 0;
+      Wire.beginTransmission(a); if (Wire.endTransmission(true) != 0) continue;   // probe with a stop first
       if (imuReadN(0x0F, &who, 1) && imuWhoOk(who)) {
         g_imuWho = who; g_imuSda = pp[0]; g_imuScl = pp[1];
         imuWrite(0x12, 0x01); delay(20);                  // CTRL3_C: software reset
@@ -270,7 +273,7 @@ static void imuScan() {
       Wire.beginTransmission(a);
       if (Wire.endTransmission() == 0) {
         uint8_t who = 0xFF; Wire.beginTransmission(a); Wire.write(0x0F);
-        if (Wire.endTransmission(false) == 0 && Wire.requestFrom((int)a, 1) == 1) who = Wire.read();
+        if (Wire.endTransmission(true) == 0 && Wire.requestFrom((int)a, 1) == 1) who = Wire.read();
         Serial.printf("%s{\"sda\":%u,\"scl\":%u,\"addr\":\"%02X\",\"who\":\"%02X\"}", first ? "" : ",", pp[0], pp[1], a, who);
         first = false;
       }
