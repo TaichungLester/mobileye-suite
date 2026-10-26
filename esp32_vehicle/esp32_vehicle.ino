@@ -22,7 +22,13 @@
  *    Once the speed message is known, the XL2515 hardware filters pass only that message (a passenger-car bus
  *    carries ~1800 frames/s; with 2 RX buffers the speed frame was occasionally lost -> momentary 0 km/h).
  *  - Vehicle speed older than 500 ms -> 0 km/h is sent (never a stale or default speed).
- *  - 0x703 gyro: recorded ME6 sequence (no IMU on the board).
+ *  - Gyro: LSM6DSO on the SH1.0 port (I2C, SDA IO1, SCL IO2, 0x6A/0x6B), 104 Hz, +-250 dps (8.75 mdps/LSB = the
+ *    Mobileye 0x703 scale). Any mounting orientation: while still (vehicle speed 0, or no vehicle data and a quiet
+ *    gyro) the accelerometer gives "up" and the gyro bias is re-zeroed; yaw = (gyro - bias) . up, positive = left.
+ *    Output like the ME8 (measured 2026-10-16): 0x703 bytes 1-2 = -yaw/0.00875 (roll 3-4, pitch 5-6 likewise),
+ *    0x760 byte1 = 0xEF (gyro available), 0x760 bytes 5-6 = +yaw/0.00875.
+ *    No IMU, or not calibrated yet: 0x703 replays the recorded ME6 sequence and 0x760 says gyro not available.
+ *    "Z" forces a re-zero now (only do it while the vehicle is standing still).
  *
  * USB serial (115200) test interface, one command per line; every test expires after 120 s:
  *   ?          one-line JSON status
@@ -40,10 +46,11 @@
 #include <SPI.h>
 #include <mcp2515.h>
 #include <Preferences.h>
+#include <Wire.h>
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -57,6 +64,11 @@
 #define VEH_TIMEOUT_MS 500
 #define VEH_PROBE_MS 1500
 #define TEST_TIMEOUT_MS 120000UL
+#define IMU_SDA 1
+#define IMU_SCL 2
+#define GYRO_DPS_PER_LSB 0.00875f   // LSM6DSO +-250 dps; identical to the Mobileye 0x703 scale
+#define ACC_G_PER_LSB 0.000061f     // +-2 g
+#define CAL_WINDOW_MS 1000
 
 static Preferences g_prefs;
 
@@ -87,6 +99,18 @@ static char     g_vehSrc[20] = "";
 // custom speed message (saved): id, 29-bit?, first byte, big-endian?, scale
 static bool     g_pEn = false, g_pExt = false, g_pBE = true;
 static uint32_t g_pId = 0; static uint8_t g_pByte = 0; static float g_pScale = 0.01f;
+
+// ---- IMU (LSM6DSO) ----
+static bool     g_imu = false, g_imuCal = false;
+static uint8_t  g_imuAddr = 0, g_imuWho = 0;
+static uint32_t g_imuNext = 0, g_imuErr = 0, g_imuCalCount = 0, g_imuLastCal = 0;
+static float    g_bias[3] = {0, 0, 0};           // gyro bias, LSB
+static float    g_up[3] = {0, 0, 1}, g_e1[3] = {1, 0, 0}, g_e2[3] = {0, 1, 0};   // up + horizontal basis (sensor frame)
+static float    g_yaw = 0, g_roll = 0, g_pitch = 0;   // deg/s, averaged over the last burst interval
+static double   g_accY = 0, g_accR = 0, g_accP = 0; static int g_accN = 0;
+// stillness window
+static double   g_wG[3], g_wG2[3], g_wA[3]; static int g_wN = 0; static uint32_t g_wStart = 0;
+static bool     g_forceCal = false;
 
 // ---- test overrides (serial / phone), all expire ----
 static int      g_testSpeed = -1; static uint32_t g_testSpeedUntil = 0;
@@ -198,6 +222,81 @@ static uint8_t outSpeed() {
 }
 static uint8_t outBlink() { if (g_testBlink >= 0) return g_testBlink; return vehFresh() ? g_vehBlink : 0; }
 
+// ---------------- IMU ----------------
+static bool imuWrite(uint8_t reg, uint8_t v) { Wire.beginTransmission(g_imuAddr); Wire.write(reg); Wire.write(v); return Wire.endTransmission() == 0; }
+static bool imuReadN(uint8_t reg, uint8_t *buf, int n) {
+  Wire.beginTransmission(g_imuAddr); Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((int)g_imuAddr, n) != n) return false;
+  for (int i = 0; i < n; i++) buf[i] = Wire.read();
+  return true;
+}
+static void normalize(float *v) { float m = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (m > 1e-6f) { v[0] /= m; v[1] /= m; v[2] /= m; } }
+static void cross(const float *a, const float *b, float *o) { o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0]; }
+static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+static void imuInit() {
+  Wire.begin(IMU_SDA, IMU_SCL, 400000);
+  const uint8_t addrs[2] = {0x6A, 0x6B};
+  for (uint8_t a : addrs) {
+    g_imuAddr = a; uint8_t who = 0;
+    if (imuReadN(0x0F, &who, 1) && who == 0x6C) {        // WHO_AM_I: LSM6DSO / LSM6DSOX
+      g_imuWho = who;
+      imuWrite(0x12, 0x01); delay(20);                    // CTRL3_C: software reset
+      g_imu = imuWrite(0x12, 0x44)                        // BDU + address auto-increment
+           && imuWrite(0x10, 0x40)                        // CTRL1_XL: 104 Hz, +-2 g
+           && imuWrite(0x11, 0x40);                       // CTRL2_G : 104 Hz, +-250 dps
+      if (g_imu) return;
+    }
+  }
+  g_imuAddr = 0;
+}
+
+static void setUp(const float *acc) {   // acc = specific force at rest = +1 g pointing up
+  float u[3] = {acc[0], acc[1], acc[2]}; normalize(u);
+  memcpy(g_up, u, sizeof u);
+  float ref[3] = {1, 0, 0}; if (fabsf(u[0]) > 0.8f) { ref[0] = 0; ref[1] = 1; }
+  cross(u, ref, g_e1); normalize(g_e1); cross(u, g_e1, g_e2); normalize(g_e2);
+}
+
+static void imuPoll() {
+  if (!g_imu || !due(g_imuNext)) return;
+  g_imuNext = millis() + 9;
+  uint8_t st = 0; if (!imuReadN(0x1E, &st, 1)) { if (++g_imuErr > 50) g_imu = false; return; }
+  if (!(st & 0x02)) return;                                // no new gyro sample yet
+  uint8_t b[12]; if (!imuReadN(0x22, b, 12)) { if (++g_imuErr > 50) g_imu = false; return; }
+  g_imuErr = 0;
+  float g[3], a[3];
+  for (int i = 0; i < 3; i++) { g[i] = (int16_t)(b[2 * i] | b[2 * i + 1] << 8); a[i] = (int16_t)(b[6 + 2 * i] | b[7 + 2 * i] << 8) * ACC_G_PER_LSB; }
+
+  // 1 s stillness window -> bias + up vector
+  if (!g_wN) g_wStart = millis();
+  for (int i = 0; i < 3; i++) { g_wG[i] += g[i]; g_wG2[i] += g[i] * g[i]; g_wA[i] += a[i]; }
+  g_wN++;
+  if (millis() - g_wStart >= CAL_WINDOW_MS && g_wN > 20) {
+    float mean[3], sd = 0, am[3];
+    for (int i = 0; i < 3; i++) {
+      mean[i] = g_wG[i] / g_wN; am[i] = g_wA[i] / g_wN;
+      float var = g_wG2[i] / g_wN - mean[i] * mean[i]; sd = fmaxf(sd, sqrtf(fmaxf(var, 0)) * GYRO_DPS_PER_LSB);
+    }
+    float amag = sqrtf(am[0] * am[0] + am[1] * am[1] + am[2] * am[2]);
+    bool stopped = vehFresh() && g_vehSpeed < 0.5f;
+    // stopped vehicle: allow engine vibration (zero-mean); no vehicle data: require a quiet gyro
+    bool still = (stopped && sd < 2.0f) || (!vehFresh() && sd < 0.5f) || g_forceCal;
+    if (still && amag > 0.8f && amag < 1.2f) {
+      if (!g_imuCal || g_forceCal) memcpy(g_bias, mean, sizeof mean);
+      else for (int i = 0; i < 3; i++) g_bias[i] += 0.3f * (mean[i] - g_bias[i]);
+      setUp(am); g_imuCal = true; g_imuCalCount++; g_imuLastCal = millis(); g_forceCal = false;
+    }
+    memset(g_wG, 0, sizeof g_wG); memset(g_wG2, 0, sizeof g_wG2); memset(g_wA, 0, sizeof g_wA); g_wN = 0;
+  }
+  if (!g_imuCal) return;
+  float w[3]; for (int i = 0; i < 3; i++) w[i] = (g[i] - g_bias[i]) * GYRO_DPS_PER_LSB;
+  g_accY += dot3(w, g_up); g_accR += dot3(w, g_e1); g_accP += dot3(w, g_e2); g_accN++;
+}
+
+static int16_t toRaw(float dps) { float r = roundf(dps / GYRO_DPS_PER_LSB); return r > 32767 ? 32767 : r < -32768 ? -32768 : (int16_t)r; }
+
 // ---------------- CAN1 ----------------
 static void rx1() {
   twai_message_t m;
@@ -239,10 +338,24 @@ static void updateReady() {
 }
 
 static void masterBurst() {
+  bool imuOut = g_imu && g_imuCal;
+  if (imuOut && g_accN) { g_yaw = g_accY / g_accN; g_roll = g_accR / g_accN; g_pitch = g_accP / g_accN; g_accY = g_accR = g_accP = 0; g_accN = 0; }
+  int16_t y = toRaw(g_yaw), r = toRaw(g_roll), pt = toRaw(g_pitch);
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
-    if (f.id == 0x760) { f.data[0] = outBlink(); f.data[1] = 0xAF; f.data[2] = outSpeed(); f.data[7] = g_stickyMask; }
-    else if (f.id == 0x703) { f.data[0] = 0x80; memcpy(&f.data[1], gyro_seq[g_gyroIdx], 6); g_gyroIdx = (g_gyroIdx + 1) % GYRO_SEQ_N; }
+    if (f.id == 0x760) {
+      f.data[0] = outBlink(); f.data[2] = outSpeed(); f.data[7] = g_stickyMask;
+      if (imuOut) { f.data[1] = 0xEF; f.data[5] = (uint16_t)y >> 8; f.data[6] = (uint16_t)y & 0xFF; }   // like the ME8: gyro available + yaw (left +)
+      else        { f.data[1] = 0xAF; f.data[5] = 0; f.data[6] = 0; }
+    }
+    else if (f.id == 0x703) {
+      f.data[0] = 0x80;
+      if (imuOut) {
+        int16_t ny = -y, nr = -r, np = -pt;                // 0x703 = -(deg/s)/0.00875 (x -0.00875 gives deg/s, left +)
+        f.data[1] = (uint16_t)ny >> 8; f.data[2] = (uint16_t)ny & 0xFF; f.data[3] = (uint16_t)nr >> 8; f.data[4] = (uint16_t)nr & 0xFF;
+        f.data[5] = (uint16_t)np >> 8; f.data[6] = (uint16_t)np & 0xFF;
+      } else { memcpy(&f.data[1], gyro_seq[g_gyroIdx], 6); g_gyroIdx = (g_gyroIdx + 1) % GYRO_SEQ_N; }
+    }
     else if (f.id != 0x700) continue;
     send1(f.id, f.len, f.data);
   }
@@ -253,11 +366,14 @@ static void status() {
   Serial.printf("{\"fw\":\"" FW_VERSION "\",\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,\"savedMask\":%u,\"ready\":%d,\"live\":%u,"
                 "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"filtered\":%d,\"ack\":%d},"
                 "\"prof\":{\"en\":%d,\"id\":\"%lX\",\"ext\":%d,\"byte\":%u,\"be\":%d,\"scale\":%g},"
+                "\"imu\":{\"ok\":%d,\"addr\":\"%02X\",\"cal\":%d,\"cals\":%lu,\"calAge\":%lu,\"yaw\":%.2f,\"roll\":%.2f,\"pitch\":%.2f,\"up\":[%.2f,%.2f,%.2f],\"bias\":[%.2f,%.2f,%.2f]},"
                 "\"out\":{\"speed\":%u,\"blink\":%u},\"test\":{\"speed\":%d,\"blink\":%d,\"disp\":\"%02X %02X\"},\"rx1\":%lu,\"tx1\":%lu,\"uptime\":%lu}\n",
     g_master, foreignMaster(), g_jb123[0], g_jb123[1], g_jb123[2], g_jb123[3], g_jb123[4], g_jb123[5], g_jb123[6], g_jb123[7],
     jbFresh && !(g_jb123[7] & 0x80) && (g_jb123[7] & 0x3F) == (g_stickyMask & 0x3F), g_stickyMask, g_savedMask, g_ready, liveMask(),
     g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehFiltered, g_vehAck,
     g_pEn, (unsigned long)g_pId, g_pExt, g_pByte, g_pBE, g_pScale,
+    g_imu, g_imuAddr, g_imuCal, g_imuCalCount, g_imuLastCal ? (millis() - g_imuLastCal) / 1000 : 0, g_yaw, g_roll, g_pitch,
+    g_up[0], g_up[1], g_up[2], g_bias[0] * GYRO_DPS_PER_LSB, g_bias[1] * GYRO_DPS_PER_LSB, g_bias[2] * GYRO_DPS_PER_LSB,
     outSpeed(), outBlink(), g_testSpeed, g_testBlink, g_disp[0], g_disp[1], g_rx1, g_tx1, millis() / 1000);
 }
 
@@ -272,6 +388,7 @@ static void handleLine(String l) {
     case 'D': { int sp = a.indexOf(' '); g_disp[0] = strtoul(a.c_str(), nullptr, 16); g_disp[1] = sp > 0 ? strtoul(a.substring(sp + 1).c_str(), nullptr, 16) : 0;
                 g_dispUntil = until; if (!g_disp[0] && !g_disp[1]) g_dispClearUntil = millis() + 1500; break; }
     case 'L': g_log = a.toInt() != 0; break;
+    case 'Z': g_forceCal = true; memset(g_wG, 0, sizeof g_wG); memset(g_wG2, 0, sizeof g_wG2); memset(g_wA, 0, sizeof g_wA); g_wN = 0; break;
     case 'M': g_savedMask = strtoul(a.c_str(), nullptr, 16) & 0x3F; if (g_savedMask) g_savedMask |= 0x01;
               g_prefs.putUChar("mask", g_savedMask);
               // explicit admin action: declare the new set right away (may shrink) and forget units heard so far,
@@ -298,7 +415,7 @@ static void handleLine(String l) {
                      g_prefs.putUChar("vcfg", g_vehCfg); g_prefs.putBool("vforce", g_vehForced); }
               break;
     case 'A': g_vehAck = a.toInt() != 0; vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]); break;   // filters reopen, re-applied on next speed frame
-    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto M <hex>|0\"}"); return;
+    default: Serial.println("{\"error\":\"commands: ? T <kmh> B L|R|0 D <b0> <b1> L 1|0 A 1|0 P <id> <byte> <BE|LE> <scale> [X] C <kbps> <mhz>|auto M <hex>|0 Z\"}"); return;
   }
   status();
 }
@@ -317,12 +434,14 @@ void setup() {
   g_vehChip = vehInit(VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1]);
   g_vehForced = g_vehLocked = g_vehChip && g_prefs.getBool("vforce", false);
   g_vehProbeNext = millis() + VEH_PROBE_MS;
+  imuInit();
 }
 
 void loop() {
   static String line; static uint32_t nextBurst = 0, nextDisp = 0;
   rx1();
   vehPoll();
+  imuPoll();
   twai_status_info_t s;
   if (twai_get_status_info(&s) == ESP_OK) { if (s.state == TWAI_STATE_BUS_OFF) twai_initiate_recovery(); else if (s.state == TWAI_STATE_STOPPED) twai_start(); }
 
