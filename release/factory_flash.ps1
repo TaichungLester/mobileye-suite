@@ -1,13 +1,14 @@
 ﻿# 神盾魚眼 MasterLess 模組 量產燒錄 + 設定 + 驗證
-# 用法: 雙擊 factory_flash.bat，或  powershell -ExecutionPolicy Bypass -File factory_flash.ps1 [-Profile rac700] [-NoFlash]
+# 用法: 雙擊 factory_flash.bat，或  powershell -ExecutionPolicy Bypass -File factory_flash.ps1 [-Profile rac700] [-NoFlash] [-NoGyro]
 param(
   [ValidateSet("rac700", "rac750", "kuga")][string]$Profile = "rac700",
   [switch]$NoFlash,          # 只做設定與驗證 (已燒好的板子)
+  [switch]$NoGyro,           # 沒有安裝陀螺儀 (LSM6DSO) 的板子，略過陀螺儀檢查
   [int]$Baud = 921600
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$fwVersion = "1.0.0"
+$fwVersion = "1.2.0"
 $image = Join-Path $here "esp32_vehicle_v$fwVersion`_merged.bin"
 $esptool = Join-Path $here "esptool.exe"
 $logFile = Join-Path $here "factory_log.csv"
@@ -106,6 +107,7 @@ try {
     "鏡頭清單 0x0$($prof.mask)"     = ($st.savedMask -eq $prof.mask)
   }
   if ($Profile -ne "kuga") { $checks["自訂車速訊息關閉"] = ($st.prof.en -eq 0) }
+  if (-not $NoGyro) { $checks["陀螺儀 LSM6DSO 偵測到 (I2C 0x6A)"] = ($st.imu.ok -eq 1 -and $st.imu.who -eq "6C") }
   $fail = @()
   Say ""
   foreach ($k in $checks.Keys) {
