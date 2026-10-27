@@ -27,6 +27,7 @@
  *    gyro) the accelerometer gives "up" and the gyro bias is re-zeroed; yaw = (gyro - bias) . up, positive = left.
  *    Output like the ME8 (measured 2026-10-16): 0x703 bytes 1-2 = -yaw/0.00875 (roll 3-4, pitch 5-6 likewise),
  *    0x760 byte1 = 0xEF (gyro available), 0x760 bytes 5-6 = +yaw/0.00875.
+ *    Vehicle speed known and < 0.5 km/h: yaw, roll and pitch are sent as 0 ("still":1 in the status), like the ME8.
  *    No IMU, or not calibrated yet: 0x703 replays the recorded ME6 sequence and 0x760 says gyro not available.
  *    "Z" forces a re-zero now (only do it while the vehicle is standing still). "I" scans the I2C bus.
  *    Not found at boot -> retried every 5 s (hot-plug); SDA/SCL tried in both orders; LSM6DS3/DSL accepted too.
@@ -51,7 +52,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.1.6"
+#define FW_VERSION "1.2.0"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -388,9 +389,14 @@ static void updateReady() {
 
 // Averages the gyro over one burst period and feeds the "Y 1" stream. Runs all the time, so the values also exist while a
 // real master (ME8) is on the bus and this board only listens (needed to compare our yaw with the ME8's 0x703).
+static bool g_yawStill = false;   // vehicle known to stand still: gyro output forced to 0 (the ME8 shows <= 0.15 deg/s while standing)
 static void imuAverage() {
   bool imuOut = g_imu && g_imuCal;
   if (imuOut && g_accN) { g_yaw = g_accY / g_accN; g_roll = g_accR / g_accN; g_pitch = g_accP / g_accN; g_accY = g_accR = g_accP = 0; g_accN = 0; }
+  // A standing vehicle cannot yaw, but engine vibration made our raw yaw reach 2.3 deg/s (sd 0.34) where the ME8 stays within
+  // 0.15. Only with vehicle speed data (fresh, or the speed test override); without it the raw value passes through.
+  g_yawStill = imuOut && ((g_testSpeed >= 0) ? g_testSpeed == 0 : (vehFresh() && g_vehSpeed < 0.5f));
+  if (g_yawStill) { g_yaw = 0; g_roll = 0; g_pitch = 0; }
   if (g_yStream) Serial.printf("y %lu %.3f %.3f %.3f %d %.2f %.2f %.2f\n", millis(), g_yaw, g_roll, g_pitch, imuOut, g_up[0], g_up[1], g_up[2]);
 }
 
@@ -422,13 +428,13 @@ static void status() {
   Serial.printf("{\"fw\":\"" FW_VERSION "\",\"master\":%d,\"foreignMaster\":%d,\"jb123\":\"%02X %02X %02X %02X %02X %02X %02X %02X\",\"jbOk\":%d,\"mask\":%u,\"savedMask\":%u,\"ready\":%d,\"live\":%u,"
                 "\"veh\":{\"chip\":%d,\"locked\":%d,\"kbps\":%d,\"mhz\":%d,\"fresh\":%d,\"src\":\"%s\",\"speed\":%.1f,\"blink\":%u,\"frames\":%lu,\"all\":%lu,\"forced\":%d,\"filtered\":%d,\"ack\":%d},"
                 "\"prof\":{\"en\":%d,\"id\":\"%lX\",\"ext\":%d,\"byte\":%u,\"be\":%d,\"scale\":%g},"
-                "\"imu\":{\"ok\":%d,\"addr\":\"%02X\",\"who\":\"%02X\",\"sda\":%u,\"cal\":%d,\"cals\":%lu,\"calAge\":%lu,\"yaw\":%.2f,\"roll\":%.2f,\"pitch\":%.2f,\"up\":[%.2f,%.2f,%.2f],\"bias\":[%.2f,%.2f,%.2f]},"
+                "\"imu\":{\"ok\":%d,\"addr\":\"%02X\",\"who\":\"%02X\",\"sda\":%u,\"cal\":%d,\"still\":%d,\"cals\":%lu,\"calAge\":%lu,\"yaw\":%.2f,\"roll\":%.2f,\"pitch\":%.2f,\"up\":[%.2f,%.2f,%.2f],\"bias\":[%.2f,%.2f,%.2f]},"
                 "\"out\":{\"speed\":%u,\"blink\":%u},\"test\":{\"speed\":%d,\"blink\":%d,\"disp\":\"%02X %02X\"},\"rx1\":%lu,\"tx1\":%lu,\"uptime\":%lu}\n",
     g_master, foreignMaster(), g_jb123[0], g_jb123[1], g_jb123[2], g_jb123[3], g_jb123[4], g_jb123[5], g_jb123[6], g_jb123[7],
     jbFresh && !(g_jb123[7] & 0x80) && (g_jb123[7] & 0x3F) == (g_stickyMask & 0x3F), g_stickyMask, g_savedMask, g_ready, liveMask(),
     g_vehChip, g_vehLocked, VEH_CFG[g_vehCfg][0], VEH_CFG[g_vehCfg][1], vehFresh(), g_vehSrc, g_vehSpeed, g_vehBlink, g_vehSpeedFrames, g_vehFrames, g_vehForced, g_vehFiltered, g_vehAck,
     g_pEn, (unsigned long)g_pId, g_pExt, g_pByte, g_pBE, g_pScale,
-    g_imu, g_imuAddr, g_imuWho, g_imuSda, g_imuCal, g_imuCalCount, g_imuLastCal ? (millis() - g_imuLastCal) / 1000 : 0, g_yaw, g_roll, g_pitch,
+    g_imu, g_imuAddr, g_imuWho, g_imuSda, g_imuCal, g_yawStill, g_imuCalCount, g_imuLastCal ? (millis() - g_imuLastCal) / 1000 : 0, g_yaw, g_roll, g_pitch,
     g_up[0], g_up[1], g_up[2], g_bias[0] * GYRO_DPS_PER_LSB, g_bias[1] * GYRO_DPS_PER_LSB, g_bias[2] * GYRO_DPS_PER_LSB,
     outSpeed(), outBlink(), g_testSpeed, g_testBlink, g_disp[0], g_disp[1], g_rx1, g_tx1, millis() / 1000);
 }
