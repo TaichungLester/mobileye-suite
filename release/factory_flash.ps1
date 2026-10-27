@@ -1,9 +1,9 @@
 ﻿# 神盾魚眼 MasterLess 模組 量產燒錄 + 設定 + 驗證
-# 用法: 雙擊 factory_flash.bat，或  powershell -ExecutionPolicy Bypass -File factory_flash.ps1 [-Profile rac700] [-NoFlash] [-NoGyro]
+# 用法: 雙擊 factory_flash.bat，或  powershell -ExecutionPolicy Bypass -File factory_flash.ps1 [-Profile rac700] [-NoFlash] [-RequireGyro]
 param(
   [ValidateSet("rac700", "rac750", "kuga")][string]$Profile = "rac700",
   [switch]$NoFlash,          # 只做設定與驗證 (已燒好的板子)
-  [switch]$NoGyro,           # 沒有安裝陀螺儀 (LSM6DSO) 的板子，略過陀螺儀檢查
+  [switch]$RequireGyro,      # 板子一定要有陀螺儀 (LSM6DSO)：沒偵測到就 FAIL。預設是自動判斷，有就檢查，沒有就以無陀螺儀模式運作
   [int]$Baud = 921600
 )
 $ErrorActionPreference = "Stop"
@@ -107,16 +107,22 @@ try {
     "鏡頭清單 0x0$($prof.mask)"     = ($st.savedMask -eq $prof.mask)
   }
   if ($Profile -ne "kuga") { $checks["自訂車速訊息關閉"] = ($st.prof.en -eq 0) }
-  if (-not $NoGyro) { $checks["陀螺儀 LSM6DSO 偵測到 (I2C 0x6A)"] = ($st.imu.ok -eq 1 -and $st.imu.who -eq "6C") }
+  $gyroOk = ($st.imu.ok -eq 1 -and $st.imu.who -eq "6C")
+  if ($RequireGyro) { $checks["陀螺儀 LSM6DSO 偵測到 (I2C 0x6A)"] = $gyroOk }
   $fail = @()
   Say ""
   foreach ($k in $checks.Keys) {
     if ($checks[$k]) { Say ("  [OK]   " + $k) Green } else { Say ("  [FAIL] " + $k) Red; $fail += $k }
   }
+  if (-not $RequireGyro) {
+    if ($gyroOk) { Say "  [OK]   陀螺儀 LSM6DSO 偵測到 (自動判斷)" Green }
+    else { Say "  [資訊] 沒有偵測到陀螺儀，將以無陀螺儀模式運作 (送出預錄的 yaw，陀螺儀位元為不可用)" Yellow }
+  }
   Say ""
+  $gyroTxt = $(if ($gyroOk) { "gyro=yes" } else { "gyro=no" })
   if ($fail.Count -eq 0) {
     Say "  ######  PASS  ######" Green
-    Write-Log $mac $port "PASS" ""
+    Write-Log $mac $port "PASS" $gyroTxt
   } else {
     Say "  ######  FAIL  ######" Red
     Write-Log $mac $port "FAIL" ($fail -join " / ")
