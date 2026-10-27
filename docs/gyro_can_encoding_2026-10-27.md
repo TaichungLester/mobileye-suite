@@ -1,7 +1,7 @@
 # Gyro encoding on the CAN-A bus, board as master, 2026-10-27
 
 esp32_vehicle 1.2.0 as master (ME8 removed), JB healthy (`01 00 00 01 00 00 C9 09`), MOIS on the JB. The board was rotated by
-hand with the speed override `T 10` (so the yaw is not forced to 0), 30 s, 404 bursts. Every transmitted frame was compared
+hand about both the vertical axis (yaw) and the horizontal axes (roll, pitch) with the speed override `T 10` (so the yaw is not forced to 0), 30 s, 404 bursts. Every transmitted frame was compared
 with the firmware's internal yaw/roll/pitch stream (`Y 1`). Raw log `ME6/gyro_can_encoding.log` (not in this repository).
 
 | Check | Result |
