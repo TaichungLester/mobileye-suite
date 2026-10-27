@@ -17,5 +17,18 @@ with the firmware's internal yaw/roll/pitch stream (`Y 1`). Raw log `ME6/gyro_ca
 Encoding as implemented: 0x703 bytes 1-6 = -(deg/s)/0.00875 as signed 16-bit big-endian for yaw, roll, pitch;
 0x760 bytes 5-6 = +(deg/s)/0.00875. Left turn = positive deg/s. This matches the ME8 measurements of 2026-10-16.
 
-Not checked here: that the MOIS reads the turn rate from 0x760 (its 0x663 bytes 5-6 echoed the ME8's value on 2026-10-16),
-and any warning behaviour that depends on it.
+## The MOIS reads the yaw from our 0x760
+
+Second run, 25 s, board rotated by hand (up to 287 deg/s), logging our 0x760 and the MOIS 0x663 (bytes 5-6 echo the yaw
+the MOIS received, byte1 bit6 = gyro valid). `ME6/gyro_mois_echo.log`.
+
+| Check | Result |
+|---|---|
+| MOIS 0x663 bytes 5-6 against our 0x760 bytes 5-6 | 801 of 802 frames with the gyro-valid flag (0xC7) equal a transmitted value to one LSB; median delay 50 ms, maximum 122 ms |
+| Sign | 771 of 771 agree for |yaw| > 5 deg/s |
+| MOIS 0x663 byte2 (speed echo) | 9 for a transmitted 10 km/h (the MOIS shows one less than it receives, as before) |
+| Gyro invalid | 95 of 899 frames have byte1 0x87 and yaw 0: the MOIS rejected the value when our yaw was 116 deg/s or more (median 202); frames with the gyro valid reached 239 deg/s, so it is not a plain threshold on the instantaneous value |
+
+The hand rotation is far beyond a vehicle (the drives in this repository peaked at about 30 deg/s), so the invalid frames are
+a bench artefact. What the MOIS does with the turn rate (warning thresholds, lateral TTC) is internal and not visible on
+the bus. To judge it, drive with this board as master and compare the side-display alerts with those given with the ME8.
