@@ -187,7 +187,15 @@ static void sendMasterBurst() {
   for (int k = 0; k < ME6_BURST_N; k++) {
     can_frame_t f = me6_burst[k];
     if (f.id != 0x700 && f.id != 0x760 && f.id != 0x703) continue;
-    if (f.id == 0x760) { f.data[0] = vehFresh() ? g_vehB0 : 0; f.data[1] = 0xAF; f.data[2] = effSpeed(); f.data[7] = g_mask; if (!g_declaredMask) g_declaredMask = g_mask; }
+    if (f.id == 0x760) {
+      f.data[0] = vehFresh() ? g_vehB0 : 0; f.data[1] = 0xAF; f.data[2] = effSpeed(); f.data[7] = g_mask; if (!g_declaredMask) g_declaredMask = g_mask;
+      if (g_turnYaw != 0) {
+        // like the ME8 (docs/me8_gyro_turn_test_2026-10-16.md): byte1 bit6 = gyro available, bytes 5-6 = +yaw/0.00875
+        // (left positive). The MOIS reads the turn rate from here (0x663 echo); 0x703 alone did not reach it.
+        int16_t y760 = -degToRaw(g_yawInvert ? -g_turnYaw : g_turnYaw);
+        f.data[1] = 0xEF; f.data[5] = (uint16_t)y760 >> 8; f.data[6] = (uint16_t)y760 & 0xFF;
+      }
+    }
     if (f.id == 0x703) {
       f.data[0] = 0x80;
       if (g_turnYaw != 0) {
