@@ -6,8 +6,10 @@
  * Build : arduino-cli, FQBN esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default, lib autowp-mcp2515
  *
  * Behaviour
- *  - Acts as master (0x700 + 0x760 + 0x703 every 74 ms) unless a real master is sending 0x760 (then it only
- *    listens; takes over again 1 s after the real master disappears).
+ *  - Acts as master (0x700 + 0x760 + 0x703 every 74 ms) unless a real master is sending 0x760 (then it sends
+ *    nothing; takes over again 1 s after the real master disappears). CAN1 always runs in normal mode, so the
+ *    board ACKs frames even while it sends nothing: an ME8 alone on a bench bus with the board no longer gets
+ *    stuck resending its first 0x760 (2026-10-31). CAN1 is fixed at 500 kbps like the JB, so this is safe.
  *  - The JB latches the unit mask of the FIRST 0x760 it sees, and the kit, JB and side units power up together.
  *    So the camera set is saved in NVS (learned at installation) and the first 0x760 is held back until every
  *    saved unit is transmitting (max 20 s, then the saved mask is declared anyway so the JB flags the missing unit).
@@ -52,7 +54,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.2.1"
+#define FW_VERSION "1.2.2"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -498,7 +500,7 @@ void setup() {
   Serial.begin(115200); Serial.setTxTimeoutMs(2);
   g_t0us = micros();
   g_prefs.begin("veh", false);
-  twaiStart(true);
+  twaiStart(false);   // normal mode from the start: ACK everything, transmit only as master / display test
   g_vspi = new SPIClass(FSPI); g_vspi->begin(V_SCK, V_MISO, V_MOSI, V_CS); pinMode(V_INT, INPUT_PULLUP);
   g_mcp = new MCP2515(V_CS, 10000000, g_vspi);
   g_vehCfg = g_prefs.getUChar("vcfg", 0) % 6;
@@ -528,8 +530,9 @@ void loop() {
 
   updateReady();
   bool wantMaster = !foreignMaster() && g_ready && !g_watch;
-  bool wantTx = wantMaster || dispTx;
-  if (wantTx == g_listen) twaiStart(!wantTx);
+  bool wantTx = wantMaster || dispTx;   // decides what is transmitted; the controller itself stays in normal mode
+  (void)wantTx;
+  if (g_listen) twaiStart(false);
   g_master = wantMaster;
 
   if (g_master && due(nextBurst)) { nextBurst = millis() + ME6_PERIOD_MS; masterBurst(); }
