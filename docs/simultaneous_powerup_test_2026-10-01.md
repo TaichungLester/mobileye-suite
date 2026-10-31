@@ -19,7 +19,7 @@ and the side units start last, so a fixed 2.5 s listen window could declare an i
 | Run | Kit declared mask | JB 0x123 | MOIS |
 |---|---|---|---|
 | 1 | 0x09 | `01 00 00 01 00 00 C9 09` | normal |
-| 2 | 0x09 | `01 00 00 2C 00 00 C9 89` | 0x630 byte3 = 0x2C: error active, error-code field 0x16 = Er-16 (inferred, display not checked); byte4 0x40 = maintenance; transmitting on and off about every 8 s |
+| 2 | 0x09 | `01 00 00 2C 00 00 C9 89` | 0x630 byte3 = 0x2C: error active, error-code field 0x16 = Er-16 (confirmed by the installer); byte4 0x40 = maintenance; transmitting on and off about every 8 s |
 | 3 | 0x09 | `01 00 00 01 00 00 C9 09` | normal, 539 frames / 15 s |
 | 4 | 0x09 | `01 00 00 01 00 00 C9 09` | normal, 540 frames / 15 s |
 | 5 | 0x09 | `01 00 00 01 00 00 C9 09` | normal, 539 frames / 15 s |
