@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$fwVersion = "1.2.0"
+$fwVersion = "1.2.2"
 $image = Join-Path $here "esp32_vehicle_v$fwVersion`_merged.bin"
 $esptool = Join-Path $here "esptool.exe"
 $logFile = Join-Path $here "factory_log.csv"
