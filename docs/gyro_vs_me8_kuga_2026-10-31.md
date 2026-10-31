@@ -9,7 +9,7 @@ Raw logs (not in this repository): `ME6/me8_gyro_kuga_2026-10-31.log` (run 1, fi
 ## Side finding: CAN2 wiring knocked out the ME8's speed
 
 While our CAN2 was wired to the Kuga CAN, the ME8 lost its vehicle speed: ME8 0x700 byte3 = 0x40 (error active,
-code 32), 0x760 byte1 = 0x40 (speed-available bit clear, 0xEF before), JB 0x123 = `40 00 00 01 00 00 C9 89`, side display
+error-code field 0x20 = **Er-20**, "no vehicle CAN", the code shown on the display), 0x760 byte1 = 0x40 (speed-available bit clear, 0xEF before), JB 0x123 = `40 00 00 01 00 00 C9 89`, side display
 red flashing. With our CAN2 removed and the Kuga CAN back on the JB, everything returned to normal (`01 00 00 01 00 00
 C9 09`, 0x760 byte1 0xEF). Our CAN2 is listen-only, so the cause is the wiring point, not our transmission. Tap the
 vehicle CAN somewhere that does not disturb the ME8's own CAN input.

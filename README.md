@@ -63,6 +63,12 @@ byte0 = display A on JB Port A (left, the one that also shows the MOIS/corner DZ
 3. 0x1FF must only be sent while a display test is active (plus 1.5 s of zeros to clear). A JB that boots while
    0x1FF is on the bus does not recognise the master.
 
+## Error codes (0x700 byte3 from the master, 0x610-0x650 byte3 from the side units, 0x123 bytes0-5 in the JB)
+
+Bit0 = error inactive (1 = no error, 0 = error active). Bits1-7 = error code, **read as two hex digits**: that is the
+number the display shows. Example verified on a display: ME8 0x700 byte3 = 0x40 -> code 0x20 -> **Er-20** (no vehicle
+CAN / speed). The value tables in Shield_Plus_Connect.dbc list the codes as decimal numbers; follow the hex reading.
+
 ## Hardware
 
 Waveshare ESP32-S3-RS485-CAN or ESP32-S3-CAN-2CH. CAN1 = native TWAI, TX GPIO15 / RX GPIO16, 500 kbps,
