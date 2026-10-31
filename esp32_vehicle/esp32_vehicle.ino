@@ -52,7 +52,7 @@
 #include "driver/twai.h"
 #include "me6_frames.h"
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.2.1"
 #define PIN_TX 15
 #define PIN_RX 16
 #define V_CS 17
@@ -331,8 +331,17 @@ static void imuPoll() {
     }
     float amag = sqrtf(am[0] * am[0] + am[1] * am[1] + am[2] * am[2]);
     bool stopped = vehFresh() && g_vehSpeed < 0.5f;
-    // stopped vehicle: allow engine vibration (zero-mean); no vehicle data: require a quiet gyro
-    bool still = (stopped && sd < 2.0f) || (!vehFresh() && sd < 0.5f) || g_forceCal;
+    // No vehicle data: a quiet gyro alone is not enough, a steady turn is quiet too. Kuga drive 2026-10-31 (CAN2 not
+    // connected): the bias was re-zeroed in the middle of a 20 deg/s left turn and the yaw was then 10 deg/s off.
+    // So without speed also require the window mean to stay within 1 deg/s of the current bias (on every axis) and
+    // gravity within 3 deg of the current "up" (a turn tilts it by the centripetal acceleration, ~4-5 deg at 8 km/h).
+    bool nearBias = true, upSame = true;
+    if (g_imuCal) {
+      for (int i = 0; i < 3; i++) if (fabsf(mean[i] - g_bias[i]) * GYRO_DPS_PER_LSB > 1.0f) nearBias = false;
+      upSame = amag > 0.5f && (am[0] * g_up[0] + am[1] * g_up[1] + am[2] * g_up[2]) / amag > 0.99863f;   // cos 3 deg
+    }
+    // stopped vehicle: allow engine vibration (zero-mean); no vehicle data: quiet gyro, no change of bias or up
+    bool still = (stopped && sd < 2.0f) || (!vehFresh() && sd < 0.5f && nearBias && upSame) || g_forceCal;
     if (still && amag > 0.8f && amag < 1.2f) {
       if (!g_imuCal || g_forceCal) memcpy(g_bias, mean, sizeof mean);
       else for (int i = 0; i < 3; i++) g_bias[i] += 0.3f * (mean[i] - g_bias[i]);
