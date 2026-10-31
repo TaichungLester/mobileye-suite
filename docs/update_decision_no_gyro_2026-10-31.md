@@ -32,3 +32,21 @@ Test: board with the chip as master, JB + MOIS, vehicle stopped (or `T 0`) for a
 values instead of exact zeros (the ME8 stays within +-0.04 deg/s, not exactly 0).
 
 Boards without the chip are not affected.
+
+## Result of the open check (Kuga, 2026-10-31)
+
+Board with the LSM6DSO, firmware 1.2.1, took over as master after the ME8 was unplugged (JB + MOIS on CAN-A, vehicle
+standing, speed override `T 0` so the standstill zeroing was active). Recorded 150 s before the supply was lost
+(raw log `ME6/standstill_zero_test_2026-10-31.log`, not in this repository):
+
+| Item | 150 s as master |
+|---|---|
+| Board 0x703 | 2010 of 2010 frames `80 00 00 00 00 00 00` |
+| Board 0x760 | 2010 of 2010 frames `00 EF 00 00 00 00 00 09` (gyro available, yaw 0) |
+| JB 0x123 | 2010 of 2010 frames `01 00 00 01 00 00 C9 09`, the same in every 30 s slice |
+| MOIS 0x630 byte3 | 0x01 (no error) throughout |
+
+The JB accepts exact zeros when 0x760 declares the gyro available (0xEF). On the bench on 2026-09-21 the JB rejected
+zeros within 20 s, but then 0x760 byte1 was 0xAF (gyro not available). The planned 5 min run and the 1 min control with
+real gyro values were cut short by the power loss; a full 5 min run would add margin, the result already covers 7x the
+time the bench rejection took.
