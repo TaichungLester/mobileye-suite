@@ -42,7 +42,7 @@ Capture 60.0 s, 37 256 CAN frames (all RX), 809 IMU samples, 17 status samples.
 
 ME8 status:
 - 0x700 = `00 20 00 40 60 00 00 00` in all frames: byte3 0x40 = error active, code 0x20 = **Er-20** (no vehicle CAN).
-  Taken from the CAN data; the ME8's own display was not checked, no other error code seen.
+  Confirmed on the ME8 display (Er-20). No other error code seen.
 - 0x760 byte1 = 0x56 (speed available bit7 = 0, gyro available bit6 = 1); speed byte 0. **Vehicle speed not valid.**
 
 Gyro at rest (deg/s):
