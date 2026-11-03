@@ -63,6 +63,9 @@ static void resetStats() {
 static void beginUart() {
   Serial1.end();
   Serial1.begin(kBauds[baudIdx], SERIAL_8N1, MOIS_RX_PIN, -1);
+  // 弱下拉：沒接時穩定為低、不收雜訊；接上 TTL 後閒置高電位會蓋過它
+  gpio_pullup_dis((gpio_num_t)MOIS_RX_PIN);
+  gpio_pulldown_en((gpio_num_t)MOIS_RX_PIN);
   Serial.printf("[INFO] UART RX=GPIO%d %lu 8N1\n", MOIS_RX_PIN, (unsigned long)kBauds[baudIdx]);
 }
 
