@@ -4,7 +4,8 @@
 
 static inline bool event_is_counted(uint8_t code) {
  return code==EV_FCW || code==EV_UFCW || code==EV_LDW_LEFT || code==EV_LDW_RIGHT ||
-        code==EV_PCW || code==EV_PCW_LEFT || code==EV_PCW_RIGHT || code==EV_PCW_FRONT;
+        code==EV_PCW || code==EV_PCW_LEFT || code==EV_PCW_RIGHT || code==EV_PCW_FRONT ||
+        (code>=EV_HARSH_ACCEL_M&&code<=EV_HARSH_TURN);
 }
 // Each unique episode is one occurrence. Later versions are replacements,
 // not additional occurrences; the backend must deduplicate by event_id.

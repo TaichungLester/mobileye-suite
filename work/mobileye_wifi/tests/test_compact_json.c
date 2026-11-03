@@ -40,6 +40,11 @@ int main(void) {
   }
   cJSON_Delete(j);
  }
+ for(unsigned code=EV_HARSH_ACCEL_M;code<=EV_HARSH_TURN;code++) {
+  e.code=code;j=compact_event(&e);assert(cJSON_GetArraySize(j)==2);
+  assert(!strcmp(cJSON_GetObjectItem(j,"code")->valuestring,event_code_name(code)));
+  assert(!cJSON_HasObjectItem(j,"count")&&!cJSON_HasObjectItem(j,"active_duration_sec"));cJSON_Delete(j);
+ }
  e.code=EV_PDZ_FRONT;e.closed=0;j=compact_event(&e);
  assert(!cJSON_HasObjectItem(j,"ongoing"));cJSON_Delete(j);
  e.start_ms=100;e.last_ms=5400;e.active_ms=5000;j=compact_event(&e);

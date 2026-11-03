@@ -8,6 +8,8 @@
 #include "remote_ota.h"
 #include "admin_auth.h"
 #include "admin_policy.h"
+#include "gyro_diag.h"
+#include "driving_settings.h"
 #include "mdns.h"
 #include "mbedtls/platform_util.h"
 #include <stdio.h>
@@ -159,6 +161,8 @@ static esp_err_t get_config(httpd_req_t *req) {
  cJSON_ArrayForEach(entry,ota) cJSON_AddItemToObject(j,entry->string,cJSON_Duplicate(entry,true));
  cJSON_Delete(ota);
  cJSON_AddItemToObject(j,"remote_ota",remote_ota_info());
+ cJSON_AddItemToObject(j,"gyro_diagnostics",gyro_diag_info());
+ cJSON_AddItemToObject(j,"driving_behavior",driving_settings_json());
  cJSON_AddBoolToObject(j,"connected",network_connected());cJSON_AddBoolToObject(j,"testing",candidate_active);
  cJSON_AddStringToObject(j,"wifi_test_result",candidate_result==ESP_OK?"saved":candidate_result==ESP_ERR_TIMEOUT?"failed":"idle");
  cJSON_AddBoolToObject(j,"time_valid",clock_epoch_ms()>0);
@@ -196,6 +200,13 @@ static esp_err_t set_config(httpd_req_t *req) {
  if(!allowed(req,true)) return ESP_OK;
  if(web_ota_busy()) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Firmware update running");
  cJSON *j=body(req);if(!j) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid JSON");
+ const cJSON *drive=cJSON_GetObjectItemCaseSensitive(j,"driving_behavior");
+ if(drive) {
+  esp_err_t drive_err=cJSON_GetArraySize(j)==1?driving_settings_apply(drive,false):ESP_ERR_INVALID_ARG;
+  cJSON_Delete(j);
+  if(drive_err!=ESP_OK)return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid driving_behavior; send it separately");
+  return json_response(req,driving_settings_json());
+ }
  // Wi-Fi credentials require their separate tested-before-save path.
  if(cJSON_HasObjectItem(j,"ssid")||cJSON_HasObjectItem(j,"password")) {cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Use /api/wifi");}
  esp_err_t err=config_apply_json(j,false);cJSON_Delete(j);

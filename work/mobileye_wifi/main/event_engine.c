@@ -3,7 +3,13 @@
 
 static const uint16_t ids[5]={0x700,0x760,0x610,0x620,0x630};
 static const char *names[EV_COUNT]={"HMW","HEADWAY_LOW","FCW","UFCW","LDW_LEFT","LDW_RIGHT","PCW","PCW_LEFT","PCW_RIGHT","PCW_FRONT","PDZ_LEFT","PDZ_RIGHT","PDZ_FRONT","DEVICE_FAULT"};
-const char *event_code_name(uint8_t c) { return c<EV_COUNT?names[c]:c==EV_STATE?"VEHICLE_STATE":c==EV_HEARTBEAT?"DEVICE_STATUS":"UNKNOWN"; }
+const char *event_code_name(uint8_t c) {
+ if(c>=EV_HARSH_ACCEL_M&&c<=EV_HARSH_TURN) {
+  static const char *n[]={"HARSH_ACCEL_M","HARSH_ACCEL_H","HARSH_DECEL_M","HARSH_DECEL_H","HARSH_TURN"};
+  return n[c-EV_HARSH_ACCEL_M];
+ }
+ return c<EV_COUNT?names[c]:c==EV_STATE?"VEHICLE_STATE":c==EV_HEARTBEAT?"DEVICE_STATUS":"UNKNOWN";
+}
 const char *event_end_name(uint8_t c) { static const char *n[]={"ongoing","cleared","data_lost","monitor_disabled","reboot"}; return c<5?n[c]:"unknown"; }
 void engine_init(event_engine_t *e,uint64_t boot,const engine_config_t *cfg,event_sink_t sink,void *ctx) {
  memset(e,0,sizeof(*e)); e->config=*cfg; e->boot_id=boot; e->sink=sink; e->context=ctx;

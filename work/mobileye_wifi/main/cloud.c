@@ -8,6 +8,7 @@
 #include "compact_json.h"
 #include "remote_ota.h"
 #include "live_buffer.h"
+#include "driving_settings.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -91,6 +92,11 @@ static bool post(unsigned endpoint,const app_config_t *cfg,const event_record_t 
    }
    if(applied!=ESP_OK) ESP_LOGW("cloud","site=%u config save rejected; previous settings retained",endpoint);
    app_config_t current=config_get();
+   const cJSON *driving_reply=cJSON_GetObjectItemCaseSensitive(j,"driving_behavior");
+   if(driving_reply&&config_reply_is_douli(cfg->endpoint[endpoint])&&!strcmp(current.endpoint[endpoint],cfg->endpoint[endpoint])) {
+    esp_err_t drive_err=driving_settings_apply(driving_reply,true);
+    if(drive_err!=ESP_OK)ESP_LOGW("cloud","driving_behavior rejected; previous settings retained");
+   }
    if(applied==ESP_OK&&current.version!=before) ESP_LOGI("cloud","Reply applied site=%u config=%lu primary=%lu secondary=%lu heartbeat=%lu vehicle=%s",endpoint,
     (unsigned long)current.version,(unsigned long)current.upload_interval_sec,(unsigned long)current.secondary_upload_interval_sec,(unsigned long)current.heartbeat_interval_sec,current.vehicle_no);
    remote_ota_reply(j,endpoint,cfg->endpoint[endpoint]);

@@ -1,0 +1,13 @@
+{
+  "version": "0.5.4",
+  "project": "mobileye_wifi",
+  "target_chip": "esp32s3",
+  "size": 1160080,
+  "sha256": "955dffc4f17625f70946a9b24a5ac08fa02aabc457eff9075d6dcce2be02b785",
+  "intended_url": "https://lestercubi.tailbd3f34.ts.net/firmware/mobileye_wifi_0.5.4.bin",
+  "turn_axis_confirmed_default": false,
+  "event_codes": ["HARSH_ACCEL_M", "HARSH_ACCEL_H", "HARSH_DECEL_M", "HARSH_DECEL_H", "HARSH_TURN"],
+  "diagnostic_mac": "28:84:85:56:8A:EC",
+  "deployment_status": "compiled_host_tests_only_not_deployed",
+  "note": "Not an OTA command. Gyro axis must be verified before enabling turn detection. Existing 0.5.3 Cubi diagnostic receiver remains compatible."
+}

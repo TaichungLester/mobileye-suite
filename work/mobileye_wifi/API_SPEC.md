@@ -1,5 +1,9 @@
 # ADAS 介接格式 0.5.2
 
+## 0.5.4 駕駛行為候選版補充
+
+新增次數型code：HARSH_ACCEL_M、HARSH_ACCEL_H、HARSH_DECEL_M、HARSH_DECEL_H、HARSH_TURN。每筆仍只有code及start_time_ms（未校時null），結束後回報一次最高等級，不送count或持續時間。原0.5.2及0.5.1資料欄位不變。斗立新增可選頂層driving_behavior回覆，獨立version遞增，用於三項行為開關與門檻；完整欄位與限制見更新說明_0.5.4.txt。急轉彎預設鎖定，待神盾GYRO軸向實測後遠端turn_axis_confirmed=true啟用。CSBUS不具行為參數更新權。候選版尚未部署或實車驗證，後台需先接受五個新代碼。
+
 現行JSON以斗立_JSON與警報格式_0.5.2.md及JSON_SAMPLE_V2.md為準；0.5.2沿用0.5.1格式，只改Wi-Fi首次連線及搜尋提示。新版待部署，斗立韌體下載服務待驗證；中文code對照及下載架設需求已補入新版文件。下方0.5.0及以前全部為歷史說明，不可當成目前必填欄位。
 
 0.5.1次數事件只傳code/start_time_ms；持續事件不傳ongoing，只保留active_duration_sec（秒）。心跳新增mobileye_error_code與wifi的ssid/bssid/ip/rssi_dbm，無頻率／密碼。已實機完成斗立指令＋Cubi下載的遠端OTA，從0.5.0升級0.5.1並回報success。

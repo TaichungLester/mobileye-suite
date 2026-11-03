@@ -2,6 +2,14 @@
 call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
 cd /d "%~dp0"
+cl /nologo /std:c11 /W3 test_driving_engine.c ..\main\driving_engine.c /Fe:test_driving_engine.exe
+if errorlevel 1 exit /b 1
+test_driving_engine.exe
+if errorlevel 1 exit /b 1
+cl /nologo /std:c11 /W3 /I stubs /I C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON test_driving_settings.c C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON\cJSON.c /Fe:test_driving_settings.exe
+if errorlevel 1 exit /b 1
+test_driving_settings.exe
+if errorlevel 1 exit /b 1
 cl /nologo /std:c11 /W3 test_admin_policy.c /Fe:test_admin_policy.exe
 if errorlevel 1 exit /b 1
 test_admin_policy.exe

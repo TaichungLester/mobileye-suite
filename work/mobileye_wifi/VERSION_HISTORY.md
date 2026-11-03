@@ -1,5 +1,13 @@
 # Mobileye Wi-Fi 轉譯器 0.5.0
 
+## 0.5.4 急加速 急減速 急轉彎候選版
+
+2026-10-30：只新增HARSH_ACCEL_M/H、HARSH_DECEL_M/H、HARSH_TURN五個計次代碼，JSON只傳code/start_time_ms。急轉彎採估算側向加速度絕對值>1.0m/s²、車速至少10km/h、持續0.5秒，不分級、不判斷未打方向燈。預設急加減速啟用；急轉彎須先確認單軸可作yaw，再以turn_axis_confirmed解除鎖定。獨立adas_drive NVS保存行為參數，僅斗立可透過頂層driving_behavior與遞增版本調整；既有AP、設定結構、EV_COUNT、原警報及0.5.3診斷保留。候選版需完成模擬與實車校正；本次不部署OTA。
+
+## 0.5.3 EAL-3587 GYRO 診斷候選版
+
+2026-10-28：只針對 MAC 28:84:85:56:8A:EC 啟用 0x703 原始資料、單軸解碼與接收統計。約每20秒以獨立 HTTPS 請求送至 Cubi /diagnostics/gyro，使用另外的 bearer token，不改斗立／CSBUS 格式或配置。原NVS資料結構、AP與上傳參數不變；沒有新增駕駛行為警報，不提供GPS定位。診斷僅RAM暫存最多384筆，離線不補傳、失敗不重試，額外記憶體不足不阻止既有主功能啟動。本版需先架設附帶的Cubi診斷接收器；僅編譯與主機測試，尚未燒錄、OTA或實車驗證。簽章私鑰及診斷token不提交Git。
+
 ## 0.5.0 區網管理＋預設密碼（已安裝，區網聯測待完成）
 
 同車上區網可用http://adas-<MAC後6碼>.local/或DHCP分配IPv4登入，不必按BOOT；AP救援保留。使用瀏覽器HTTP Basic登入，預設admin／admin123456，管理密碼可改並以salt＋PBKDF2保存NVS；Wi-Fi密碼仍為原值。管理頁和所有寫入API均需認證，寫入再檢查CSRF token，Host／Origin防護與來源限制保留。HTTP不加密，只限可信區網、不對外轉發80埠。
