@@ -1,0 +1,9 @@
+# PlatformIO 原型
+prototype/**/.pio/
+prototype/**/.vscode/
+
+# OS / IDE
+.vs/
+.vscode/
+Thumbs.db
+.DS_Store
