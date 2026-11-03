@@ -6,6 +6,7 @@
 |---|---|
 | [antipinch_wifi](antipinch_wifi/README.md) | 正式韌體（ESP-IDF 5.3.1），從 Mobileye 轉譯器 0.5.4 分出 |
 | [antipinch_wifi/斗立_防夾JSON格式_1.0.0.md](antipinch_wifi/斗立_防夾JSON格式_1.0.0.md) | 給斗立／CSBus 核對的上傳格式與待確認事項 |
+| [tools/mois_capture](tools/mois_capture/README.md) | MOIS（航銓 SAI-623N）UART 現場錄製工具：第二塊 Waveshare 板子＋筆電存檔，判定 CRC 表版本 |
 | [prototype/mois_antipinch_gateway](prototype/mois_antipinch_gateway/README.md) | 早期 Arduino 原型（MOIS UART + 防夾，MQTT），僅供參考，不再維護。MOIS SAI-623N 協議解析與 CRC 表誤植說明在這裡 |
 
 ## 現況（2026-11-04）
