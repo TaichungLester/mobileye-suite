@@ -10,6 +10,14 @@ Question: do bytes 3-6 of the ME8 gyro message 0x703 carry real roll and pitch r
 - **ME6 Standard CAN Output Protocol Rev 2.7, section 6 (0x703)**: only bytes 1-2 are defined ("X Axis Data", invalid value 0x8000).
   Bytes 3-6 are **reserved**. So roll and pitch exist only on the ME8.
 - The ME5 and Shield+ status documents have nothing on 0x703 axes.
+- **ME8 protocol V0.6 (Sept 2021) and V0.9 (Mobileye8 connect, "old" folder)**: section 8 is word for word the same as v1.3
+  (same byte layout, deg/s, +-180, raw x (-0.00875), about 110 ms, no axis or sign definition, no invalid value). Differences:
+  - V0.6 overview table lists "IMS KeepAlive 0x703" next to the Gyro 0x720-0x726 row. Looks like a table error, the detail section and
+    our measurements show 0x703 is the gyro message. V0.9 lists it as "Gyro 0x703".
+  - In both versions the 0x760 "Gyro Value" (byte 5-6) is described as a signed yaw rate "scaled up by dividing by -0.00875", i.e. only yaw,
+    which matches the measured 0x760 byte 5-6 = -(0x703 yaw raw).
+  - The byte table of 0x760 in these documents ends at the Gyro value; bytes 3-4 are not described (the "G_Data" signal exists only in
+    the CarInfo.dbc of the same package).
 
 ## Measurement (me8_pitch_overpass.log, not in this repository)
 
