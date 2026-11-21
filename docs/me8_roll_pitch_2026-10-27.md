@@ -28,7 +28,7 @@ ME8 0x703: 2208 frames. Our `Y 1` stream: 3311 lines (yaw, roll, pitch in deg/s,
 
 | Result | Value |
 |---|---|
-| ME8 byte0 | 0x84 in all 2208 frames (0x88 in the 2026-10-16 drive; bits 2 and 3 vary, meaning unknown, byte0 0x80 from our board is accepted) |
+| ME8 byte0 | 0x84 in all 2208 frames (0x88 in the 2026-10-16 drive): GPS status, see "byte0" below |
 | ME8 yaw range / sd | -22.7 .. +6.4 deg/s / 2.6 |
 | ME8 roll range / sd | -10.0 .. +8.4 deg/s / 1.0 |
 | ME8 pitch range / sd | -9.1 .. +14.4 deg/s / 1.3 |
@@ -54,6 +54,29 @@ our pitch    0.10     0.97     -0.05
 - The cross terms are 0.1 or less (about 6 degrees, can be our own sensor alignment). If the ME8 reported its raw sensor axes, tilted by the
   windscreen rake (30 degrees or more on a small vehicle), the cross terms would be about 0.5. They are not, so **the ME8 output is already
   in vehicle axes** (it compensates its mounting angle).
+
+## byte0 (from the ME8 Gyro.dbc, "Mobileye8 connect/document/All protocols/Gyro.dbc")
+
+The DBC (message 1795 = 0x703, 7 bytes) defines byte0 completely and the other signals match the measurement (Yaw_Data bytes 1-2,
+Roll_Data bytes 3-4, Pitch_Data bytes 5-6, big-endian signed, factor -0.00875 deg/s; no axis or sign definition in the DBC either):
+
+| Bits | Signal | Values |
+|---|---|---|
+| 7 | Gyro_sensor_Data_Available | 0 disabled, 1 enabled |
+| 3:2 | GPS_Status | 0 GPS Off, 1 GPS On, 2 GPS not available, 3 GPS not valid |
+| 1:0 | GSM_status | 0 GSM Off, 1 GSM On, 2 GSM not available, 3 GSM not valid |
+
+So the earlier unknown bits 2 and 3 are the **ME8 GPS status** (the ME8 Connect has a GPS and a GSM modem), not anything about the gyro:
+
+| byte0 | Meaning | Seen |
+|---|---|---|
+| 0x80 | gyro, GPS Off, GSM Off | ME6 (ME6MOIS.log, always), ME8 at some moments; **what our board sends** |
+| 0x84 | gyro, GPS On | ME8, outdoors drives (me8_pitch_overpass.log, all 2208 frames) |
+| 0x86 | gyro, GPS On, GSM not available | ME8, one frame |
+| 0x88 | gyro, GPS not available | ME8 after power-up and indoors (me8_gyro_rotation.log of 2026-10-16, all frames) |
+
+Typical ME8 sequence after power-up (gyro_vs_me8.log): 0x88 (t=0), 0x80 (t=42 s), 0x84 (t=83 s), 0x86 (t=146 s), i.e. the GPS
+status moves while the unit acquires a fix. MOIS accepts our constant 0x80, so nothing has to be changed in the firmware.
 
 ## Axis directions
 
@@ -89,5 +112,4 @@ right-hand rule plus the positive fit gains, **not from a directly observed phys
 ## Open
 
 - Direct physical check of the roll and pitch signs (ramp or braking test).
-- What byte0 bits 2 and 3 of the ME8 mean (0x84 here, 0x88 on 2026-10-16).
 - Whether MOIS or BSIS use roll or pitch (test: send them as constant 0 and compare the side-display alerts).
