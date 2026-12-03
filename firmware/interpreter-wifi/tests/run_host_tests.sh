@@ -25,4 +25,8 @@ run test_live_buffer test_live_buffer.c
 run test_config -I stubs -I "$CJSON_INC" test_config.c -lcjson
 run test_store -I stubs test_store.c
 run test_engine test_engine.c ../main/event_engine.c
+run test_ap_access test_ap_access.c
+run test_led -I stubs test_led.c
+run test_metrics -I "$CJSON_INC" test_metrics.c -lcjson
+run test_gyro_diag_core test_gyro_diag_core.c
 echo "ALL TESTS PASSED"
