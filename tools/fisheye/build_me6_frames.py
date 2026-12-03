@@ -2,9 +2,16 @@
    - me6_frames.h   : C table for an ESP32 emulator (one burst every 74 ms)
    - me6_replay.py  : python-can replay for a PC + USB-CAN adapter
 Speed goes into 0x760 byte2, yaw into 0x703 bytes1-2 (raw = deg/s / -0.00875).
+
+  python tools/fisheye/build_me6_frames.py [path/to/ME6MOIS.log]
+
+me6_frames.h is written to shared/ and then copied into each sketch folder
+(see sync_me6_frames.py). The log defaults to ME6MOIS.log next to the repo.
 """
-import re, sys, collections, statistics, pathlib
-LOG = pathlib.Path(__file__).resolve().parent.parent / "ME6MOIS.log"
+import re, sys, collections, statistics, pathlib, subprocess
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+LOG = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "ME6MOIS.log"
 rows = []
 for line in open(LOG, encoding="utf-8", errors="ignore"):
     m = re.match(r"id = ([0-9A-Fa-f]+), len = (\d+), data = (.*?), flags = (\d+), timestamp = ([\d.]+)", line)
@@ -31,8 +38,7 @@ t0 = by[0x700][5][0]
 JB_IDS = {0x110, 0x122, 0x123, 0x124}
 burst = [(i, d) for t, i, d in rows if t0 <= t < t0 + 0.02 and i in dict(groups["ME6_74ms"]) and i not in JB_IDS]
 
-out = pathlib.Path(__file__).resolve().parent
-with open(out / "me6_frames.h", "w") as h:
+with open(ROOT / "shared" / "me6_frames.h", "w") as h:
     h.write("// Generated from ME6MOIS.log - ME6 master burst, send every 74 ms in this order.\n")
     h.write("// Patch SPEED_IDX (0x760 byte2) and YAW_IDX (0x703 bytes1-2) before each burst.\n")
     h.write("#include <stdint.h>\ntypedef struct { uint16_t id; uint8_t len; uint8_t data[8]; } can_frame_t;\n")
@@ -50,7 +56,7 @@ with open(out / "me6_frames.h", "w") as h:
     for d in seq: h.write(f"  {{{', '.join(f'0x{b:02X}' for b in d)}}},\n")
     h.write("};\n")
 
-with open(out / "me6_replay.py", "w") as p:
+with open(HERE / "me6_replay.py", "w") as p:
     p.write('''"""Replay the ME6 burst on CAN-A with python-can. Usage:
    python me6_replay.py --channel PCAN_USBBUS1 --interface pcan --speed 25 --yaw 0
    (any python-can interface works: socketcan, slcan, pcan, kvaser ...)"""
@@ -81,3 +87,4 @@ while True:
 print("ME6 burst order:", " ".join(f"0x{i:03X}" for i, _ in burst))
 print("MOIS group     :", " ".join(f"0x{i:03X}" for i, _ in groups["MOIS_27ms"]))
 print("unattributed   :", " ".join(f"0x{i:03X}({per:.0f}ms)" for i, _, per in groups["OTHER"]))
+subprocess.run([sys.executable, str(HERE / "sync_me6_frames.py")], check=True)

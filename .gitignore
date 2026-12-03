@@ -1,11 +1,12 @@
+# mobileye-suite root ignores (from mobileye-interpreter); sub-projects keep their own .gitignore too
 # Local IDE state
 .vs/
 .vscode/
 
 # Unrelated experiments and local analysis
 hello_world_s3/
-work/tmp/
-work/xlsx_analysis/
+tmp/
+xlsx_analysis/
 
 # ESP-IDF build products and local configuration
 **/build/
@@ -15,11 +16,12 @@ work/xlsx_analysis/
 # Python caches and generated outputs
 **/__pycache__/
 *.py[cod]
-work/mobileye_test_tools/generated_mobileye_test.txt
+tools/interpreter_tester/generated_mobileye_test.txt
 
 # Vendor binaries must be supplied locally
 *.dll
 *.exe
+!firmware/fisheye-kit/release/esptool.exe
 
 # OS metadata
 .DS_Store
@@ -50,4 +52,4 @@ OTA_斗立回覆_*.json
 **/backups/
 **/managed_components/
 **/releases/
-work/tmp_docs/
+tmp_docs/
