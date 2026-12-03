@@ -1,0 +1,59 @@
+VERSION "HIPBNYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY/4/%%%/4/'%**4YYY///"
+
+
+NS_ : 
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	CAT_DEF_
+	CAT_
+	FILTER
+	BA_DEF_DEF_
+	EV_DATA_
+	ENVVAR_DATA_
+	SGTYPE_
+	SGTYPE_VAL_
+	BA_DEF_SGTYPE_
+	BA_SGTYPE_
+	SIG_TYPE_REF_
+	VAL_TABLE_
+	SIG_GROUP_
+	SIG_VALTYPE_
+	SIGTYPE_VALTYPE_
+	BO_TX_BU_
+	BA_DEF_REL_
+	BA_REL_
+	BA_DEF_DEF_REL_
+	BU_SG_REL_
+	BU_EV_REL_
+	BU_BO_REL_
+	SG_MUL_VAL_
+
+BS_:
+
+BU_:
+
+
+BO_ 1040 SN_System: 8 Vector__XXX
+ SG_ SeeQSerialNumber : 0|40@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ ManufacturerCode : 40|16@1+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1041 Time_Info: 8 Vector__XXX
+ SG_ SeeqProductionDateWeek : 0|16@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ SeeqProductionDateYear : 16|16@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ SeeqProduct : 32|24@1+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 1042 App_Info: 8 Vector__XXX
+ SG_ FW_brain_v_major : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ FW_brain_v_minor : 8|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ FW_MEST_v_major : 16|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ FW_MEST_v_minor : 24|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ FW_MEST_v_subMinor : 32|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ FW_MEST_v_patchNumber : 40|8@1+ (1,0) [0|0] "" Vector__XXX
+
+
+
+BA_DEF_  "BusType" STRING ;
+BA_DEF_DEF_  "BusType" "CAN";

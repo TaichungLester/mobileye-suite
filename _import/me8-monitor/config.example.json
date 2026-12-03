@@ -1,0 +1,9 @@
+{
+  "document_root": "",
+  "interface": "slcan",
+  "channel": "COM3",
+  "bitrate": 500000,
+  "serial_baud": 115200,
+  "loop_replay": false,
+  "geometry": "1480x900"
+}
