@@ -1,0 +1,11 @@
+# Target chip: ESP32-S3
+CONFIG_IDF_TARGET="esp32s3"
+
+# Log level: INFO during development
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# Flash size: 16MB (W25Q128JVSI on Waveshare ESP32-S3-RS485-CAN)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# FreeRTOS tick rate: 1ms (matches WATCHDOG_TIMEOUT_MS resolution in config.h)
+CONFIG_FREERTOS_HZ=1000

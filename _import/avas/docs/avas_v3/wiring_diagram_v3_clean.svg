@@ -1,0 +1,892 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   viewBox="0 0 1700 1180"
+   font-family="Arial, 'Microsoft JhengHei', sans-serif"
+   version="1.1"
+   id="svg84"
+   sodipodi:docname="wiring_diagram_v3_clean.svg"
+   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview84"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="2.7694915"
+     inkscape:cx="495.57834"
+     inkscape:cy="401.69829"
+     inkscape:window-width="1920"
+     inkscape:window-height="1094"
+     inkscape:window-x="-11"
+     inkscape:window-y="-11"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg84" />
+  <defs
+     id="defs4">
+    <g
+       id="gnd"
+       stroke="#1a1a1a"
+       stroke-width="2"
+       fill="none">
+      <line
+         x1="0"
+         y1="-8"
+         x2="0"
+         y2="0"
+         id="line1" />
+      <line
+         x1="-10"
+         y1="0"
+         x2="10"
+         y2="0"
+         id="line2" />
+      <line
+         x1="-6"
+         y1="5"
+         x2="6"
+         y2="5"
+         id="line3" />
+      <line
+         x1="-2"
+         y1="10"
+         x2="2"
+         y2="10"
+         id="line4" />
+    </g>
+  </defs>
+  <rect
+     x="0"
+     y="0"
+     width="1700"
+     height="1180"
+     fill="#ffffff"
+     id="rect4" />
+  <rect
+     x="20"
+     y="20"
+     width="1660"
+     height="1140"
+     fill="none"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect5" />
+  <text
+     x="55"
+     y="58"
+     font-size="25"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text5">AVAS v3 接線圖 — 客製音檔喇叭版</text>
+  <text
+     x="55"
+     y="84"
+     font-size="14"
+     fill="#555"
+     id="text6">徐工 XPT75E3｜讀車速(CAN listen-only) → 1–15 km/h 經 RS485 播放 AW001</text>
+  <!-- ===== wires (先畫線,模組壓在上面) ===== -->
+  <!-- 24V red：點菸器→DC-DC -->
+  <polyline
+     points="150,270 150,360"
+     fill="none"
+     stroke="#c0392b"
+     stroke-width="3"
+     id="polyline6" />
+  <!-- D1 SR560 串於 24V+，且位於 DC-DC/喇叭分支之前 -->
+  <rect
+     x="72"
+     y="282"
+     width="156"
+     height="28"
+     rx="4"
+     fill="#ffffff"
+     stroke="#c0392b"
+     stroke-width="1.5"
+     id="rect6b" />
+  <text
+     x="150"
+     y="301"
+     font-size="11"
+     text-anchor="middle"
+     font-weight="bold"
+     fill="#c0392b"
+     id="text6b">D1 SR560 ►|（色環朝負載）</text>
+  <!-- GND black：點菸器→DC-DC -->
+  <polyline
+     points="230,270 230,360"
+     fill="none"
+     stroke="#1a1a1a"
+     stroke-width="3"
+     id="polyline7" />
+  <!-- 受 F1+SR560 保護後的 24V 從板上分支直通喇叭紅線 -->
+  <polyline
+     points="150,320 60,320 60,770 1580,770 1580,514 1540,514"
+     fill="none"
+     stroke="#c0392b"
+     stroke-width="3"
+     id="polyline7b"
+     transform="matrix(0.99995589,0,0,1.0452412,0.03616825,-14.443678)" />
+  <circle
+     cx="150"
+     cy="320"
+     r="5"
+     fill="#c0392b"
+     id="circle7b" />
+  <text
+     x="800"
+     y="755"
+     font-size="11"
+     text-anchor="start"
+     font-weight="bold"
+     fill="#c0392b"
+     id="text7b">板上 24V OUT（F1＋SR560 後）</text>
+  <!-- 5V orange：DC-DC OUT→ESP32 5Vin -->
+  <polyline
+     points="345,392 460,392"
+     fill="none"
+     stroke="#e67e22"
+     stroke-width="3"
+     id="polyline8" />
+  <!-- 5V orange：DC-DC OUT 分支→藍色 TTL-RS485 模組 VCC -->
+  <polyline
+     points="400,392 400,780 760,780 760,522 820,522"
+     fill="none"
+     stroke="#e67e22"
+     stroke-width="3"
+     id="polyline8b"
+     transform="matrix(1.0000424,0,0,0.9763564,-0.02583126,8.4686414)" />
+  <!-- 5V orange：DC-DC OUT 分支→Mobileye CAN Reader +5V -->
+  <polyline
+     points="345,392 400,392 400,125 1350,125 1350,150"
+     fill="none"
+     stroke="#e67e22"
+     stroke-width="3"
+     id="polyline8c" />
+  <!-- CAN_TX：ESP32 GPIO5→VP230 模組 CTX -->
+  <polyline
+     points="710,382 770,382 770,210 820,210"
+     fill="none"
+     stroke="#2e7d32"
+     stroke-width="2.5"
+     id="polyline9" />
+  <!-- CAN_RX：ESP32 GPIO4→VP230 模組 CRX -->
+  <polyline
+     points="710,432 790,432 790,250 820,250"
+     fill="none"
+     stroke="#2e7d32"
+     stroke-width="2.5"
+     id="polyline10" />
+  <!-- CANH/CANL：VP230 模組→Mobileye -->
+  <polyline
+     points="1060,210 1240,210"
+     fill="none"
+     stroke="#2e7d32"
+     stroke-width="2.5"
+     id="polyline11" />
+  <polyline
+     points="1060,250 1240,250"
+     fill="none"
+     stroke="#2e7d32"
+     stroke-width="2.5"
+     id="polyline12" />
+  <!-- ESP32 TX(GPIO17) → 藍色模組 TXD（直通；2026-08-04 實測確認）-->
+  <polyline
+     points="710,612 765,612 765,552 820,552"
+     fill="none"
+     stroke="#7e22ce"
+     stroke-width="2.5"
+     id="polyline13" />
+  <!-- 模組 RXD 不接：模組以 5V 供電時 RXD 輸出接近 5V，不可直入 ESP32 -->
+  <!-- 藍色模組自動方向，無 DE/RE → 不畫 DE 線，GPIO16/GPIO18 空出 -->
+  <!-- RS485 A 白：U4 A→喇叭 白 -->
+  <polyline
+     points="1060,522 1150,522 1150,574 1240,574"
+     fill="none"
+     stroke="#888888"
+     stroke-width="3"
+     id="polyline15" />
+  <!-- RS485 B 蓝：U4 B→喇叭 蓝 -->
+  <polyline
+     points="1060,562 1130,562 1130,604 1240,604"
+     fill="none"
+     stroke="#2563eb"
+     stroke-width="3"
+     id="polyline16" />
+  <!-- ===== 點菸器 24V ===== -->
+  <rect
+     x="80.083839"
+     y="160.08383"
+     width="258.82864"
+     height="109.83233"
+     rx="7.0589633"
+     fill="#fdecea"
+     stroke="#1a1a1a"
+     stroke-width="2.16767"
+     id="rect16" />
+  <text
+     x="92"
+     y="186"
+     font-size="15"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text16">車輛點菸器 24V</text>
+  <text
+     x="92"
+     y="208"
+     font-size="12"
+     fill="#555"
+     id="text17">外接 F1 3A｜中心正極｜SR560 串於分歧前</text>
+  <text
+     x="150"
+     y="262"
+     font-size="12"
+     text-anchor="middle"
+     font-weight="bold"
+     fill="#c0392b"
+     id="text18">24V+</text>
+  <text
+     x="230"
+     y="262"
+     font-size="12"
+     text-anchor="middle"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text19">GND</text>
+  <!-- ===== DC-DC ===== -->
+  <rect
+     x="80"
+     y="360"
+     width="260"
+     height="120"
+     rx="6"
+     fill="#f7f3ea"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect19" />
+  <text
+     x="92"
+     y="392"
+     font-size="14"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text20">U2 DC-DC 轉換器</text>
+  <text
+     x="92"
+     y="412"
+     font-size="11"
+     fill="#555"
+     id="text21">5.3–40V → 5V</text>
+  <text
+     x="144"
+     y="352"
+     font-size="11"
+     text-anchor="end"
+     fill="#c0392b"
+     id="text22">IN+</text>
+  <text
+     x="236"
+     y="352"
+     font-size="11"
+     text-anchor="start"
+     fill="#1a1a1a"
+     id="text23">IN−</text>
+  <text
+     x="350"
+     y="388"
+     font-size="13"
+     text-anchor="start"
+     font-weight="bold"
+     fill="#e67e22"
+     id="text24">+5V</text>
+  <text
+     x="329.95743"
+     y="446.59567"
+     font-size="12px"
+     text-anchor="end"
+     fill="#1a1a1a"
+     id="text25">GND</text>
+  <use
+     href="#gnd"
+     x="332"
+     y="474"
+     id="use25"
+     transform="translate(-15.287317,-16.297969)" />
+  <!-- ===== ESP32 ===== -->
+  <rect
+     x="460"
+     y="330"
+     width="250"
+     height="420"
+     rx="6"
+     fill="#eef2f7"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect25" />
+  <text
+     x="475"
+     y="358"
+     font-size="16"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text26">U1 ESP32-S3</text>
+  <text
+     x="475"
+     y="378"
+     font-size="11"
+     fill="#555"
+     id="text27">DevKitC-1</text>
+  <!-- left pins -->
+  <text
+     x="468"
+     y="396"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text28">5Vin</text>
+  <text
+     x="468"
+     y="466"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text29">GND</text>
+  <text
+     x="468"
+     y="536"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text30">3V3</text>
+  <text
+     x="455"
+     y="388"
+     font-size="13px"
+     text-anchor="end"
+     font-weight="bold"
+     fill="#e67e22"
+     id="text31">+5V</text>
+  <text
+     x="455"
+     y="466"
+     font-size="13"
+     text-anchor="end"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text32">GND</text>
+  <text
+     x="455"
+     y="536"
+     font-size="13"
+     text-anchor="end"
+     font-weight="bold"
+     fill="#0e7c7b"
+     id="text33">+3V3</text>
+  <use
+     href="#gnd"
+     x="430"
+     y="470"
+     id="use33"
+     transform="translate(9.749082,8.6658507)" />
+  <!-- right pins -->
+  <text
+     x="702"
+     y="386"
+     font-size="12"
+     text-anchor="end"
+     fill="#1a1a1a"
+     id="text34">GPIO5 (CAN_TX)</text>
+  <text
+     x="702"
+     y="436"
+     font-size="12"
+     text-anchor="end"
+     fill="#1a1a1a"
+     id="text35">GPIO4 (CAN_RX)</text>
+  <text
+     x="702"
+     y="566"
+     font-size="12"
+     text-anchor="end"
+     fill="#999"
+     id="text36">GPIO16 (備用,免接)</text>
+  <text
+     x="702"
+     y="616"
+     font-size="12"
+     text-anchor="end"
+     fill="#1a1a1a"
+     id="text37">GPIO17 (UART TX)</text>
+  <text
+     x="702"
+     y="666"
+     font-size="12"
+     text-anchor="end"
+     fill="#1a1a1a"
+     id="text38">GPIO18 (免接)</text>
+  <text
+     x="702"
+     y="716"
+     font-size="12"
+     text-anchor="end"
+     fill="#1a1a1a"
+     id="text39">GPIO15 (LED)</text>
+  <text
+     x="475"
+     y="735"
+     font-size="11"
+     fill="#555"
+     id="text40">USB-C:燒錄/監看</text>
+  <!-- ===== VP230 CAN 模組 ===== -->
+  <rect
+     x="820"
+     y="150"
+     width="240"
+     height="160"
+     rx="6"
+     fill="#f7f3ea"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect40" />
+  <text
+     x="832"
+     y="176"
+     font-size="14"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text41">U3 VP230 CAN 模組</text>
+  <text
+     x="832"
+     y="196"
+     font-size="11"
+     fill="#555"
+     id="text42">CAN 收發(讀車速)</text>
+  <text
+     x="828"
+     y="214"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text43">CTX</text>
+  <text
+     x="828"
+     y="254"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text44">CRX</text>
+  <text
+     x="828.93616"
+     y="281.74463"
+     font-size="12px"
+     fill="#0e7c7b"
+     font-weight="bold"
+     id="text45">VCC=+3V3 GND</text>
+  <use
+     href="#gnd"
+     x="1010"
+     y="298"
+     id="use45"
+     transform="translate(-104.17059,-4.0851212)" />
+  <text
+     x="1052"
+     y="214"
+     font-size="12"
+     text-anchor="end"
+     fill="#2e7d32"
+     font-weight="bold"
+     id="text46">CANH</text>
+  <text
+     x="1052"
+     y="254"
+     font-size="12"
+     text-anchor="end"
+     fill="#2e7d32"
+     font-weight="bold"
+     id="text47">CANL</text>
+  <!-- ===== Mobileye sensor ===== -->
+  <rect
+     x="1240"
+     y="150"
+     width="280"
+     height="130"
+     rx="6"
+     fill="#eef7ee"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect47" />
+  <text
+     x="1252"
+     y="176"
+     font-size="14"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text48">Mobileye CAN Reader</text>
+  <text
+     x="1252"
+     y="196"
+     font-size="11"
+     fill="#555"
+     id="text49">CANH/CANL 輸出；供電 +5V/GND</text>
+  <text
+     x="1364"
+     y="143"
+     font-size="11px"
+     text-anchor="middle"
+     font-weight="bold"
+     fill="#e67e22"
+     id="text49a">+5V</text>
+  <use
+     href="#gnd"
+     x="1470"
+     y="260"
+     id="use49b" />
+  <text
+     x="1252"
+     y="216"
+     font-size="12"
+     fill="#2e7d32"
+     font-weight="bold"
+     id="text50">CANH</text>
+  <text
+     x="1252"
+     y="256"
+     font-size="12"
+     fill="#2e7d32"
+     font-weight="bold"
+     id="text51">CANL</text>
+  <!-- ===== RS485 模組 ===== -->
+  <rect
+     x="820"
+     y="470"
+     width="240"
+     height="215"
+     rx="6"
+     fill="#eef7ee"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect51" />
+  <text
+     x="832"
+     y="494"
+     font-size="14"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text52">U4 藍色 TTL→RS485 模組</text>
+  <text
+     x="832"
+     y="512"
+     font-size="11"
+     fill="#555"
+     id="text53">MAX485 系列＋自動方向電路（無 DE/RE）</text>
+  <text
+     x="830"
+     y="530"
+     font-size="12"
+     fill="#e67e22"
+     font-weight="bold"
+     id="text54">VCC=+5V（實測 4.86V）</text>
+  <text
+     x="830"
+     y="556"
+     font-size="12"
+     fill="#7e22ce"
+     id="text55">TXD ← ESP32 TX(17)　★直通</text>
+  <text
+     x="830"
+     y="592"
+     font-size="12"
+     fill="#7e22ce"
+     id="text56">RXD：不接（5V邏輯，勿接ESP32）</text>
+  <text
+     x="837.14899"
+     y="617.87231"
+     font-size="12px"
+     fill="#1a1a1a"
+     font-weight="bold"
+     id="text57">GND</text>
+  <use
+     href="#gnd"
+     x="852"
+     y="632"
+     id="use57" />
+  <text
+     x="832"
+     y="670.21283"
+     font-size="10.5px"
+     fill="#c0392b"
+     font-weight="bold"
+     id="text58">⚠ 藍色模組不是交叉接；GPIO17 → TXD</text>
+  <text
+     x="1052"
+     y="528"
+     font-size="12"
+     text-anchor="end"
+     fill="#777"
+     id="text59">A+</text>
+  <text
+     x="1052"
+     y="568"
+     font-size="12"
+     text-anchor="end"
+     fill="#2563eb"
+     id="text60">B−</text>
+  <!-- ===== 喇叭 ===== -->
+  <rect
+     x="1240"
+     y="430"
+     width="300"
+     height="330"
+     rx="6"
+     fill="#fdf6e3"
+     stroke="#1a1a1a"
+     stroke-width="2"
+     id="rect60" />
+  <text
+     x="1252"
+     y="456"
+     font-size="15"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text61">AW-S24FS-P 喇叭</text>
+  <text
+     x="1252"
+     y="476"
+     font-size="11"
+     fill="#555"
+     id="text62">RS485 自訂協議 9600 8N1｜24V 經 F1+SR560 直入</text>
+  <text
+     x="1252"
+     y="514"
+     font-size="12"
+     fill="#c0392b"
+     font-weight="bold"
+     id="text63">红 24V+  ← 板上 24V OUT（F1＋SR560 後）</text>
+  <text
+     x="1252"
+     y="544"
+     font-size="12"
+     fill="#1a1a1a"
+     font-weight="bold"
+     id="text64">黑 0V    → 接共地 GND</text>
+  <text
+     x="1252"
+     y="578"
+     font-size="12"
+     fill="#777"
+     font-weight="bold"
+     id="text65">白 A     ← U4 A</text>
+  <text
+     x="1252"
+     y="608"
+     font-size="12"
+     fill="#2563eb"
+     font-weight="bold"
+     id="text66">蓝 B     ← U4 B</text>
+  <text
+     x="1252"
+     y="646"
+     font-size="11"
+     fill="#999"
+     id="text67">绿/黄(CAN)、橙/紫/棕(RS232) — 不接,絕緣</text>
+  <text
+     x="1252"
+     y="680"
+     font-size="11"
+     fill="#555"
+     id="text68">⚠ Type-C 僅拷音檔/設定;運行務必拔掉</text>
+  <!-- ===== 電源/共地說明 ===== -->
+  <rect
+     x="80"
+     y="800"
+     width="760"
+     height="150"
+     rx="6"
+     fill="#f7f3ea"
+     stroke="#1a1a1a"
+     stroke-width="1.5"
+     id="rect68" />
+  <text
+     x="95"
+     y="826"
+     font-size="14"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text69">電源 / 共地（非隔離,務必共地）</text>
+  <text
+     x="95"
+     y="850"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text70">• 24V → F1 3A → SR560 → U2 → +5V → ESP32 5Vin、藍色 RS485 VCC、Mobileye Reader</text>
+  <text
+     x="95"
+     y="872"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text71">• 喇叭 <tspan
+   fill="#c0392b"
+   font-weight="bold"
+   id="tspan70">红=24V+ 直入</tspan>（DC12-36V,不經板上開關）、<tspan
+   font-weight="bold"
+   id="tspan71">黑=GND</tspan></text>
+  <text
+     x="95"
+     y="894"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text72">• <tspan
+   font-weight="bold"
+   id="tspan72">共地</tspan>：ESP32 GND、RS485 模組 GND、喇叭黑、24V(−)、VP230 GND 全接同一點</text>
+  <text
+     x="95"
+     y="916"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text73">• 藍色模組照片顯示 R14=121（疑似板載 120Ω）；斷電量 A+–B−確認，不再外加終端</text>
+  <text
+     x="95"
+     y="938"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text74">• 本案為藍色自動方向模組：<tspan
+   font-weight="bold"
+   id="tspan73">GPIO17 → TXD 直通</tspan>；RXD/GPIO18 不接，GPIO16 亦不接</text>
+  <!-- ===== 圖例 ===== -->
+  <rect
+     x="880"
+     y="800"
+     width="740"
+     height="150"
+     rx="6"
+     fill="#ffffff"
+     stroke="#1a1a1a"
+     stroke-width="1.5"
+     id="rect74" />
+  <text
+     x="895"
+     y="826"
+     font-size="14"
+     font-weight="bold"
+     fill="#1a1a1a"
+     id="text75">線色圖例</text>
+  <line
+     x1="895"
+     y1="850"
+     x2="945"
+     y2="850"
+     stroke="#c0392b"
+     stroke-width="3"
+     id="line75" />
+  <text
+     x="955"
+     y="855"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text76">24V+</text>
+  <line
+     x1="895"
+     y1="878"
+     x2="945"
+     y2="878"
+     stroke="#1a1a1a"
+     stroke-width="3"
+     id="line76" />
+  <text
+     x="955"
+     y="883"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text77">GND</text>
+  <line
+     x1="895"
+     y1="906"
+     x2="945"
+     y2="906"
+     stroke="#e67e22"
+     stroke-width="3"
+     id="line77" />
+  <text
+     x="955"
+     y="911"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text78">+5V</text>
+  <line
+     x1="1080"
+     y1="850"
+     x2="1130"
+     y2="850"
+     stroke="#0e7c7b"
+     stroke-width="3"
+     id="line78" />
+  <text
+     x="1140"
+     y="855"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text79">+3V3</text>
+  <line
+     x1="1080"
+     y1="878"
+     x2="1130"
+     y2="878"
+     stroke="#2e7d32"
+     stroke-width="3"
+     id="line79" />
+  <text
+     x="1140"
+     y="883"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text80">CAN 訊號(CTX/CRX/CANH/CANL)</text>
+  <line
+     x1="1080"
+     y1="906"
+     x2="1130"
+     y2="906"
+     stroke="#7e22ce"
+     stroke-width="3"
+     id="line80" />
+  <text
+     x="1140"
+     y="911"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text81">RS485 TTL 訊號（GPIO17 → TXD；RXD 不接）</text>
+  <line
+     x1="1400"
+     y1="850"
+     x2="1450"
+     y2="850"
+     stroke="#888888"
+     stroke-width="3"
+     id="line81" />
+  <text
+     x="1460"
+     y="855"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text82">RS485 A(白)</text>
+  <line
+     x1="1400"
+     y1="878"
+     x2="1450"
+     y2="878"
+     stroke="#2563eb"
+     stroke-width="3"
+     id="line82" />
+  <text
+     x="1460"
+     y="883"
+     font-size="12"
+     fill="#1a1a1a"
+     id="text83">RS485 B(蓝)</text>
+  <!-- 標題欄 -->
+  <text
+     x="55"
+     y="990"
+     font-size="13"
+     fill="#555"
+     id="text84">AVAS v3.2 接線圖｜2026-08-06｜萬海 XCMG XPT75E3｜搭配 README.md / wiring.md / PCB_SPEC.md</text>
+</svg>

@@ -1,0 +1,11 @@
+# Target chip: ESP32-S3
+CONFIG_IDF_TARGET="esp32s3"
+
+# Log level: INFO during development
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# Flash size (matches DevKitC-1 8MB module)
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
+# FreeRTOS tick rate: 1ms (matches WATCHDOG_TIMEOUT_MS resolution in config.h)
+CONFIG_FREERTOS_HZ=1000
