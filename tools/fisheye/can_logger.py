@@ -5,14 +5,15 @@ shows live per-ID stats, and forwards typed commands to the ESP32.
   python can_logger.py COM20 out.log --quiet    # log only
 Type commands (S 25, Y 3, N, T 1, K 727, ?, ...) and press Enter. Ctrl+C to stop.
 """
-import sys, time, threading, re, collections, serial
+import sys, time, threading, collections, pathlib, serial
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # tools/
+from mobileye_common.can_log import parse_can_line
 
 port = sys.argv[1] if len(sys.argv) > 1 else "COM20"
 path = sys.argv[2] if len(sys.argv) > 2 else time.strftime("can_%Y%m%d_%H%M%S.log")
 quiet = "--quiet" in sys.argv
 ser = serial.Serial(port, 115200, timeout=0.2)
 log = open(path, "w", encoding="utf-8")
-pat = re.compile(r"id = ([0-9A-Fa-f]+), len = (\d+), data = (.*?), flags = (\d+), timestamp = ([\d.]+)")
 stats = collections.OrderedDict()  # id -> [count, last_ts, period, data, flags]
 lock = threading.Lock()
 
@@ -22,13 +23,13 @@ def reader():
         if not line: continue
         if line.startswith("#"): print("\r" + line); continue
         log.write(line + "\n")
-        m = pat.match(line)
-        if not m: continue
-        i, ts = int(m.group(1), 16), float(m.group(5))
+        f = parse_can_line(line)
+        if f is None: continue
+        i, ts = f.can_id, f.timestamp
         with lock:
             s = stats.setdefault(i, [0, ts, 0.0, "", "0"])
             s[2] = (ts - s[1]) * 1000 if s[0] else 0.0
-            s[0] += 1; s[1] = ts; s[3] = m.group(3).strip(); s[4] = m.group(4)
+            s[0] += 1; s[1] = ts; s[3] = f.hex_data; s[4] = str(f.flags)
 
 def display():
     while True:

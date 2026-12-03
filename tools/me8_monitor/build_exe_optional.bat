@@ -9,7 +9,7 @@ if not exist "%VENV_PYTHON%" (
 )
 "%VENV_PYTHON%" -m pip install pyinstaller
 if errorlevel 1 goto ERROR
-"%VENV_PYTHON%" -m PyInstaller --noconfirm --clean --windowed --name ME8_Output_Monitor --add-data "dbc;dbc" --add-data "samples;samples" main.py
+"%VENV_PYTHON%" -m PyInstaller --noconfirm --clean --windowed --name ME8_Output_Monitor --add-data "dbc;dbc" --add-data "samples;samples" --paths .. main.py
 if errorlevel 1 goto ERROR
 echo EXE 位於 dist\ME8_Output_Monitor\
 pause

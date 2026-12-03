@@ -9,23 +9,11 @@ Options: --channel 0|1 (USBCAN-II CH1/CH2), --bitrate 250000|500000, --dll <path
 Stop GCANTools / ECANTools first (only one program can open the USBCAN). Ctrl+C to stop.
 Wiring: GCAN CHx H/L -> ESP32-S3-CAN-2CH CAN2 H/L, 120 R at both ends (about 60 R between H and L), common GND.
 """
-import argparse, os, platform, sys, time
-from ctypes import CDLL, Structure, byref, c_ubyte, c_uint
+import argparse, pathlib, platform, sys, time
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # tools/
+from mobileye_common.gcan import BAUD_TABLE, GcanBus
 
 DEFAULT_DLL = r"D:\adasmobile\我的雲端硬碟\Project\Can sniffing\萬海 XCMG XPT75E3\avas_project_handoff\tools\ControlCAN64.dll"
-VCI_USBCAN2 = 4
-BAUD = {1000000: (0x00, 0x14), 500000: (0x00, 0x1C), 250000: (0x01, 0x1C), 125000: (0x03, 0x1C)}
-
-
-class VCI_INIT_CONFIG(Structure):
-    _fields_ = [("AccCode", c_uint), ("AccMask", c_uint), ("Reserved", c_uint), ("Filter", c_ubyte),
-                ("Timing0", c_ubyte), ("Timing1", c_ubyte), ("Mode", c_ubyte)]
-
-
-class VCI_CAN_OBJ(Structure):
-    _fields_ = [("ID", c_uint), ("TimeStamp", c_uint), ("TimeFlag", c_ubyte), ("SendType", c_ubyte),
-                ("RemoteFlag", c_ubyte), ("ExternFlag", c_ubyte), ("DataLen", c_ubyte),
-                ("Data", c_ubyte * 8), ("Reserved", c_ubyte * 3)]
 
 
 def frame(fmt, kmh, left, right, brake):
@@ -48,19 +36,15 @@ def main():
     ap.add_argument("--left", action="store_true"); ap.add_argument("--right", action="store_true")
     ap.add_argument("--brake", action="store_true")
     ap.add_argument("--channel", type=int, default=0)
-    ap.add_argument("--bitrate", type=int, default=250000, choices=sorted(BAUD))
+    ap.add_argument("--bitrate", type=int, default=250000, choices=sorted(BAUD_TABLE))
     ap.add_argument("--dll", default=DEFAULT_DLL)
     a = ap.parse_args()
     if platform.architecture()[0] != "64bit":
         sys.exit("needs 64-bit Python (ControlCAN64.dll)")
-    os.add_dll_directory(os.path.dirname(a.dll))
-    dll = CDLL(a.dll)
-    if dll.VCI_OpenDevice(VCI_USBCAN2, 0, 0) != 1:
-        sys.exit("VCI_OpenDevice failed: USBCAN not plugged in, or GCANTools still has it open")
-    t0, t1 = BAUD[a.bitrate]
-    cfg = VCI_INIT_CONFIG(0, 0xFFFFFFFF, 0, 1, t0, t1, 0)
-    if dll.VCI_InitCAN(VCI_USBCAN2, 0, a.channel, byref(cfg)) != 1 or dll.VCI_StartCAN(VCI_USBCAN2, 0, a.channel) != 1:
-        dll.VCI_CloseDevice(VCI_USBCAN2, 0); sys.exit("VCI_InitCAN/StartCAN failed")
+    try:
+        bus = GcanBus(a.dll, channel=a.channel, bitrate=a.bitrate)
+    except RuntimeError as e:
+        sys.exit(str(e))
     print(f"GCAN CH{a.channel + 1} {a.bitrate // 1000} kbps, format {a.fmt}, mode {a.mode}. Ctrl+C to stop.")
     sent, fails, t_start, last_print = 0, 0, time.time(), 0
     try:
@@ -71,9 +55,7 @@ def main():
             else:
                 kmh = a.speed
             cid, data = frame(a.fmt, kmh, a.left, a.right, a.brake)
-            m = VCI_CAN_OBJ(); m.ID = cid; m.ExternFlag = 1; m.DataLen = 8
-            for i, b in enumerate(data): m.Data[i] = b
-            if dll.VCI_Transmit(VCI_USBCAN2, 0, a.channel, byref(m), 1) == 1: sent += 1
+            if bus.send(cid, data, extended=True): sent += 1
             else: fails += 1
             if time.time() - last_print > 1:
                 last_print = time.time()
@@ -82,7 +64,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        dll.VCI_CloseDevice(VCI_USBCAN2, 0); print("GCAN closed")
+        bus.close(); print("GCAN closed")
 
 
 if __name__ == "__main__":

@@ -10,14 +10,15 @@ Supported output backends:
 from __future__ import annotations
 
 import argparse
-import ctypes
-import os
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # tools/
+from mobileye_common.gcan import GcanBus  # noqa: E402
 
 
 BITRATE = 500_000
@@ -179,146 +180,19 @@ class DryRunBus:
         pass
 
 
-class VciInitConfig(ctypes.Structure):
-    _fields_ = [
-        ("AccCode", ctypes.c_uint),
-        ("AccMask", ctypes.c_uint),
-        ("Reserved", ctypes.c_uint),
-        ("Filter", ctypes.c_ubyte),
-        ("Timing0", ctypes.c_ubyte),
-        ("Timing1", ctypes.c_ubyte),
-        ("Mode", ctypes.c_ubyte),
-    ]
-
-
-class VciCanObj(ctypes.Structure):
-    _fields_ = [
-        ("ID", ctypes.c_uint),
-        ("TimeStamp", ctypes.c_uint),
-        ("TimeFlag", ctypes.c_ubyte),
-        ("SendType", ctypes.c_ubyte),
-        ("RemoteFlag", ctypes.c_ubyte),
-        ("ExternFlag", ctypes.c_ubyte),
-        ("DataLen", ctypes.c_ubyte),
-        ("Data", ctypes.c_ubyte * 8),
-        ("Reserved", ctypes.c_ubyte * 3),
-    ]
-
-
 class GuangchengBus:
-    VCI_USBCAN2 = 4
-    BAUD_TABLE = {
-        1_000_000: (0x00, 0x14),
-        800_000: (0x00, 0x16),
-        500_000: (0x00, 0x1C),
-        250_000: (0x01, 0x1C),
-        125_000: (0x03, 0x1C),
-    }
+    """Adapter from this tool's CanFrame to the shared GCAN driver."""
 
-    def __init__(
-        self,
-        dll_path: Path,
-        channel: int,
-        bitrate: int,
-        device_index: int = 0,
-    ) -> None:
-        if bitrate not in self.BAUD_TABLE:
-            raise ValueError(f"Unsupported bitrate: {bitrate}")
-        if hasattr(os, "add_dll_directory"):
-            os.add_dll_directory(str(dll_path.parent))
-        self.dll = ctypes.CDLL(str(dll_path))
-        self.channel = channel
-        self.bitrate = bitrate
-        self.device_index = device_index
-        self._opened = False
-        self._configure_signatures()
-        self.open()
-
-    def _configure_signatures(self) -> None:
-        uint = ctypes.c_uint
-        self.dll.VCI_OpenDevice.argtypes = (uint, uint, uint)
-        self.dll.VCI_OpenDevice.restype = uint
-        self.dll.VCI_InitCAN.argtypes = (
-            uint,
-            uint,
-            uint,
-            ctypes.POINTER(VciInitConfig),
-        )
-        self.dll.VCI_InitCAN.restype = uint
-        self.dll.VCI_StartCAN.argtypes = (uint, uint, uint)
-        self.dll.VCI_StartCAN.restype = uint
-        self.dll.VCI_Transmit.argtypes = (
-            uint,
-            uint,
-            uint,
-            ctypes.POINTER(VciCanObj),
-            uint,
-        )
-        self.dll.VCI_Transmit.restype = uint
-        self.dll.VCI_CloseDevice.argtypes = (uint, uint)
-        self.dll.VCI_CloseDevice.restype = uint
-
-    def open(self) -> None:
-        result = self.dll.VCI_OpenDevice(
-            self.VCI_USBCAN2, self.device_index, 0
-        )
-        if result != 1:
-            raise RuntimeError(f"VCI_OpenDevice failed: {result}")
-
-        timing0, timing1 = self.BAUD_TABLE[self.bitrate]
-        config = VciInitConfig(
-            AccCode=0,
-            AccMask=0xFFFFFFFF,
-            Reserved=0,
-            Filter=1,
-            Timing0=timing0,
-            Timing1=timing1,
-            Mode=0,
-        )
-        result = self.dll.VCI_InitCAN(
-            self.VCI_USBCAN2,
-            self.device_index,
-            self.channel,
-            ctypes.byref(config),
-        )
-        if result != 1:
-            self.close()
-            raise RuntimeError(f"VCI_InitCAN failed: {result}")
-
-        result = self.dll.VCI_StartCAN(
-            self.VCI_USBCAN2, self.device_index, self.channel
-        )
-        if result != 1:
-            self.close()
-            raise RuntimeError(f"VCI_StartCAN failed: {result}")
-        self._opened = True
-        print(
-            f"USBCAN-II CH{self.channel + 1} opened at {self.bitrate} bit/s"
-        )
+    def __init__(self, dll_path: Path, channel: int, bitrate: int, device_index: int = 0) -> None:
+        self._bus = GcanBus(dll_path, channel, bitrate, device_index)
+        print(f"USBCAN-II CH{channel + 1} opened at {bitrate} bit/s")
 
     def send(self, frame: CanFrame) -> None:
-        message = VciCanObj()
-        message.ID = frame.can_id
-        message.SendType = 0
-        message.RemoteFlag = 0
-        message.ExternFlag = 0
-        message.DataLen = len(frame.data)
-        for index, value in enumerate(frame.data):
-            message.Data[index] = value
-        result = self.dll.VCI_Transmit(
-            self.VCI_USBCAN2,
-            self.device_index,
-            self.channel,
-            ctypes.byref(message),
-            1,
-        )
-        if result != 1:
-            raise RuntimeError(f"VCI_Transmit failed: {result}")
+        if not self._bus.send(frame.can_id, frame.data):
+            raise RuntimeError("VCI_Transmit failed")
 
     def close(self) -> None:
-        if getattr(self, "dll", None) is not None:
-            self.dll.VCI_CloseDevice(self.VCI_USBCAN2, self.device_index)
-        self._opened = False
+        self._bus.close()
 
 
 def send_frames(bus: object, frames: Iterable[CanFrame], verbose: bool) -> None:

@@ -1,36 +1,25 @@
 from __future__ import annotations
 
-import csv
 import json
-import re
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+# Re-exported so existing "from me8_monitor.core import parse_can_line" keeps working.
+from mobileye_common.can_log import (  # noqa: F401
+    CANDUMP_BRACKET_RE,
+    CANDUMP_HASH_RE,
+    EYE_RE,
+    CanFrame,
+    parse_can_line,
+)
+
 try:
     import cantools
 except ImportError:  # pragma: no cover - handled by UI
     cantools = None
-
-
-@dataclass(slots=True)
-class CanFrame:
-    timestamp: float
-    can_id: int
-    data: bytes
-    channel: str = ""
-    source: str = ""
-    is_extended: bool = False
-
-    @property
-    def dlc(self) -> int:
-        return len(self.data)
-
-    @property
-    def hex_data(self) -> str:
-        return " ".join(f"{b:02X}" for b in self.data)
 
 
 @dataclass(slots=True)
@@ -41,85 +30,6 @@ class DecodedFrame:
     signals: dict[str, Any] = field(default_factory=dict)
     display_signals: dict[str, str] = field(default_factory=dict)
     decode_error: str = ""
-
-
-EYE_RE = re.compile(
-    r"id\s*=\s*([0-9A-Fa-fx]+)\s*,\s*len\s*=\s*(\d+)\s*,\s*"
-    r"data\s*=\s*(.*?)\s*,\s*flags\s*=.*?timestamp\s*=\s*([-+0-9.eE]+)",
-    re.IGNORECASE,
-)
-CANDUMP_HASH_RE = re.compile(
-    r"^(?:\(([-+0-9.]+)\)\s+)?(\S+)\s+([0-9A-Fa-f]+)#([0-9A-Fa-f]*)"
-)
-CANDUMP_BRACKET_RE = re.compile(
-    r"^(?:\(([-+0-9.]+)\)\s+)?(\S+)\s+([0-9A-Fa-f]+)\s+\[(\d+)\]\s+(.*)$"
-)
-
-
-def parse_can_line(line: str, fallback_timestamp: float | None = None) -> CanFrame | None:
-    """Parse EyeCAN text, candump, or simple CSV-style CAN lines.
-
-    Supported examples:
-      id = 700, len = 8, data = 0 0 0 1 21 1 0 0, flags = 0, timestamp = 96.556
-      (1710000000.12) can0 700#0000000121010000
-      can0 700 [8] 00 00 00 01 21 01 00 00
-      96.556,700,8,00 00 00 01 21 01 00 00
-    """
-    text = line.strip()
-    if not text or text.startswith(("#", ";", "//")):
-        return None
-
-    match = EYE_RE.search(text)
-    if match:
-        raw_id, raw_len, raw_data, raw_ts = match.groups()
-        can_id = int(raw_id.removeprefix("0x").removeprefix("0X"), 16)
-        dlc = int(raw_len)
-        tokens = re.findall(r"\b[0-9A-Fa-f]{1,2}\b", raw_data)
-        data = bytes(int(token, 16) for token in tokens[:dlc])
-        return CanFrame(float(raw_ts), can_id, data, source="EyeCAN log")
-
-    match = CANDUMP_HASH_RE.search(text)
-    if match:
-        raw_ts, channel, raw_id, raw_data = match.groups()
-        if len(raw_data) % 2:
-            raw_data = "0" + raw_data
-        data = bytes.fromhex(raw_data) if raw_data else b""
-        return CanFrame(
-            float(raw_ts) if raw_ts else (fallback_timestamp or time.time()),
-            int(raw_id, 16),
-            data,
-            channel=channel,
-            source="candump",
-        )
-
-    match = CANDUMP_BRACKET_RE.search(text)
-    if match:
-        raw_ts, channel, raw_id, raw_len, raw_data = match.groups()
-        dlc = int(raw_len)
-        tokens = re.findall(r"\b[0-9A-Fa-f]{1,2}\b", raw_data)
-        return CanFrame(
-            float(raw_ts) if raw_ts else (fallback_timestamp or time.time()),
-            int(raw_id, 16),
-            bytes(int(token, 16) for token in tokens[:dlc]),
-            channel=channel,
-            source="candump",
-        )
-
-    # Simple CSV: timestamp,id,dlc,data
-    try:
-        row = next(csv.reader([text]))
-        if len(row) >= 4:
-            timestamp = float(row[0].strip())
-            id_text = row[1].strip().lower().removeprefix("0x")
-            can_id = int(id_text, 16)
-            dlc = int(row[2].strip())
-            data_text = ",".join(row[3:])
-            tokens = re.findall(r"\b[0-9A-Fa-f]{1,2}\b", data_text)
-            return CanFrame(timestamp, can_id, bytes(int(x, 16) for x in tokens[:dlc]), source="CSV")
-    except (ValueError, csv.Error, StopIteration):
-        pass
-
-    return None
 
 
 def iter_can_log(path: str | Path) -> Iterable[CanFrame]:
