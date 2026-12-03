@@ -53,3 +53,42 @@ OTA_斗立回覆_*.json
 **/managed_components/
 **/releases/
 tmp_docs/
+
+# ===== From antipinch-gateway =====
+archive/antipinch-prototype/.pio/
+archive/antipinch-prototype/.vscode/
+tools/mois_capture/logs/
+
+# ===== From avas-can =====
+# 現場紀錄（另外歸檔，不進版控）
+canlog_*.txt
+# 音檔／大型二進位（放雲端硬碟，不進 git）
+*.wav
+*.mp3
+*.rar
+*.zip
+*.stp
+*.step
+desktop.ini
+
+# 🔴 機密／第三方資料：一律不得進入本 repo
+# 以下僅為防呆，正確做法是這些檔案根本不放在 repo 目錄內：
+#   - 財務／銀行資料（存摺、匯款明細、報價單）
+#   - 客戶單據與合約
+#   - Mobileye 原廠文件（每頁標示 Proprietary and Confidential）
+#   - 車廠專有 CAN 協定原件（SANY／XCMG）
+#   - 第三方軟體與驅動（GCANTools、艾智威配置工具）
+# 需要引用時，改放「我們自己整理的摘要」，不放原件。
+*報價*
+*匯款*
+*存摺*
+*發票*
+*合約*
+Mobileye*Protocol*.pdf
+ME[0-9]*Protocol*.pdf
+*Proprietary*
+
+# ===== Tracked files that the patterns above would otherwise hide =====
+!android/BluetoothTerminalReceiver/*.pdf
+!hardware/avas-pcb/kicad/*.csv
+!tools/me8_monitor/samples/*.log

@@ -1,0 +1,2 @@
+# avas-can ignored the ESP-IDF lock file for these two projects
+dependencies.lock
