@@ -1,0 +1,6 @@
+/data/
+__pycache__/
+*.py[cod]
+*.bak
+/gyro_diag_config_private.json
+/gyro-data/

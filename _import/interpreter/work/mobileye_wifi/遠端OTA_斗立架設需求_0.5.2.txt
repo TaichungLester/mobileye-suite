@@ -1,0 +1,45 @@
+ADAS轉譯器 遠端OTA由斗立提供下載
+文件版本：0.5.2；日期：2026-10-20
+
+一、請斗立先確認
+1. 提供韌體完整HTTPS下載網址。現有韌體允許www.matificial.com、matificial.com；其他子網域／主機需先討論，不可只改JSON。
+   建議位置：https://www.matificial.com/firmware/mobileye_wifi_0.5.2.bin
+   上述為建議，尚未確認或上架；可用ASPX直接回傳原始二進位，不一定要靜態檔。
+2. 車上網路是否可直接GET？不得需要登入頁、Cookie或額外Authorization標頭；現有韌體沒有這些登入流程。
+3. 下載回HTTP200、正確Content-Length，建議Content-Type application/octet-stream；不可轉址、chunked、壓縮、ZIP、JSON或HTML。
+4. HTTPS憑證須有效且可用公開CA驗證；完整下載應能在120秒內完成。
+5. 後台依MAC保存／回覆各台待更新指令，可控制停車維護時逐台啟用；不得把一顆MAC的指令回給全部車。
+6. 能否查到各MAC的ota_status、收件時間及error？更新成功後移除ota，保留原本sample_rate／diagno_rate／car_no。
+
+二、我們交付的資料
+0.5.2應用程式mobileye_wifi.bin，不是bootloader或分區檔；斗立不需要ESP-IDF原始碼。
+size：1150352 bytes
+sha256：67b2cfb106a60d9deb1dca16ce93cba02d090abc40560cbbfb27905b4878a83a
+以上僅對應本次候選檔；重編、換檔後需重新核對。檔案可在斗立另命名，但簽章前必須確認完整網址。
+正式網址驗證後，我們提供每台MAC專用OTA JSON；私鑰不交斗立、不放伺服器。
+
+三、正確更新流程
+1. 斗立確認網址並上架原始.bin。
+2. 從外網下載，核對HTTP200／Content-Length／檔案大小／SHA256完全一致。
+3. 我們根據正式網址、檔案、MAC、遞增序號及有效期產生簽章JSON。
+4. 斗立在原ADAS API的HTTP200 JSON最外層加入ota，既有設定欄位保留；ota內不得修改任何值。
+5. 停車維護且供電穩定時先測一台；模組需已在本機開啟遠端更新授權，且本次開機已SNTP校時。
+6. 模組下載、驗簽／雜湊／映像、切換分區，自動重啟及自檢；再上傳ota_status。
+7. 查firmware_version=0.5.2且state=success，不只看HTTP200；確認原設定及正常上傳保留，再擴大部署。
+
+四、指令與結果規則
+完整回覆範例與欄位見斗立_JSON與警報格式_0.5.2.docx／同名.txt第六、八節。
+ota含command_id、sequence、target_mac、version、url、size、sha256、expires_time_ms、maintenance=true、signature。
+簽章綁定全部以上內容，網址／檔案／期限等有變都須重新簽章。
+每台MAC分別遞增sequence；多車可下載同一.bin，但不能共用同一顆MAC的簽章。
+目標版本必須高於設備現版；同版遠端更新會略過。指令最長24小時有效，逾期重新簽章。
+失敗也消耗序號，不自動重試；修正後使用更高sequence的新簽章。
+state包括idle、queued、downloading、pending_boot、success、failed、rolled_back。
+成功後移除ota；舊指令持續回覆也會略過，但沒有必要。普通設定回覆不變。
+
+五、目前狀態及注意事項
+本次只補說明，沒有替斗立上架或觸發更新。0.5.2已編譯及主機測試，尚未部署巴士。
+先前成功實測為0.5.0→0.5.1，斗立回覆指令、Cubi提供下載；斗立直接提供下載仍待測試。
+Wi-Fi預設首次連CS-BUS-WIFI、按BOOT才開設定AP；JSON沿用0.5.1，無需改ADAS接收欄位。
+.bin含預設車上Wi-Fi連線設定，請受控交付；勿轉傳私有建置設定或簽章私鑰。
+若斗立希望下載加登入／自訂標頭認證，現有韌體不支援，需先討論。

@@ -1,0 +1,20 @@
+{
+  "schema_version": "adas.v2",
+  "mac": "28:84:85:56:8A:EC",
+  "message_type": "batch",
+  "config_version": 13,
+  "sample_time_ms": 1791850800000,
+  "sample": {
+    "front_vehicle_detected": true,
+    "speed_kph": 60,
+    "headway_sec": 1.2,
+    "estimated_distance_m": 20,
+    "fault_bits": 0
+  },
+  "data": [
+    {
+      "code": "FCW",
+      "start_time_ms": 1791850750000
+    }
+  ]
+}

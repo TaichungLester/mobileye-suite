@@ -1,0 +1,4 @@
+// Copy to wifi_defaults_private.h locally. Set the real password before building.
+// Do not commit wifi_defaults_private.h. Without it, hold BOOT 3s to configure Wi-Fi.
+#define ADAS_FACTORY_WIFI_SSID "CS-BUS-WIFI"
+#define ADAS_FACTORY_WIFI_PASSWORD "REPLACE-LOCALLY"

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobileye 資料接收器</string>
+    <string name="scan">掃描 BLE</string>
+    <string name="disconnect">中斷連線</string>
+    <string name="pin_hint">BLE PIN</string>
+    <string name="vehicle_hint">車號（英數字）</string>
+    <string name="set_vehicle">設定車號</string>
+    <string name="show_rules">查看／隱藏 AT35 警示規則</string>
+    <string name="rules_text">AT35 V3.7a 規則\n\nH2：LDW 後 5 秒內發生 H3\nH3：Mobileye sound type 3\nH4：0 &lt; HMW ≤ 1.4 秒，持續 5 秒\nH5：0 &lt; HMW ≤ 1.0 秒，持續 3 秒\nF1：HMW 絕對變化 ≥ 0.4 秒後 3 秒內 FCW\nF2：LDW 後 5 秒內 FCW\nF3：FCW 且 0 &lt; HMW ≤ 1.4 秒\nF4：FCW 且 sound type 6\nL1：60 秒內第 5 次 LDW，車速 ≥ 20 km/h\nL2：120 秒內第 3 次未打方向燈 LDW\nL3／L4：右／左 LDW\nS1／S2：約 1 秒內加速 ≥ 8／減速 ≥ 10 km/h\nU1：行人 FCW\nU2：Mobileye sound type 5\nB1：左邊鏡頭－行人碰撞警示\nB2：左邊鏡頭－行人危險區域\nB3：右邊鏡頭－行人碰撞警示\nB4：右邊鏡頭－行人危險區域\nB5：前方 MOIS 鏡頭－行人碰撞警示\nB6：前方 MOIS 鏡頭－行人危險區域\nSYS：低能見度、維修或系統錯誤\n\nH1：原始 AT35 檔案未定義，因此不產生。</string>
+    <string name="info">INFO</string>
+    <string name="list">LIST</string>
+    <string name="raw">RAW CAN</string>
+    <string name="live_on">LIVE ON</string>
+    <string name="live_off">LIVE OFF</string>
+    <string name="download">下載 CSV</string>
+    <string name="filename_hint">例如 abc123_20260827.csv</string>
+    <string name="clear">清除畫面</string>
+    <string name="devices">找到的裝置</string>
+    <string name="files">ESP32 記錄檔</string>
+    <string name="events">即時 AT35</string>
+    <string name="log">通訊紀錄</string>
+</resources>

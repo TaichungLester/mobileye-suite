@@ -1,0 +1,93 @@
+請將本說明交給 Cubi 上的 ChatGPT 執行
+版本 0.5.3 GYRO 診斷版；2026-10-28
+
+目的
+僅觀察 EAL-3587／28:84:85:56:8A:EC 的 0x703，確認神盾2是否輸出有效單軸角速度。
+不新增急轉彎等警報，不改斗立／CSBUS JSON 或上傳目的地，不觸發 OTA。
+原韌體設定及 NVS 分區格式不變，正常 OTA 保留 AP、密碼、車號及參數。
+
+一 檔案與安全
+把交付 ZIP 解壓到 Cubi Windows 的 C:\Users\lestercubi\Downloads\cubi_gyro_0.5.3。
+內含 gyro_diag_server.py、test_gyro_diag_server.py、gyro_diag_export.py、
+gyro_diag_config_private.json、mobileye_wifi_0.5.3.bin 及本說明。
+private JSON 是這次診斷專用存取 token，不是 OTA 簽章私鑰。
+不要公開 private JSON、原始資料、整包 ZIP，不要放進 firmware 公開資料夾。
+只有 .bin 放進原韌體下載目錄。不要重新初始化原 server 或更改既有上傳設定。
+
+二 先檢查
+確認 Ubuntu ~/mobileye-server、原 18080 服務、18081 管理頁與 Funnel 仍正常。
+PowerShell 先執行：
+& 'C:\Program Files\Tailscale\tailscale.exe' funnel status
+保留 / 對應 18080 的既有規則；不要執行 funnel reset。
+確認 18082 尚未被其他服務使用。
+
+三 Ubuntu 安裝診斷服務
+mkdir -p ~/mobileye-gyro
+cd ~/mobileye-gyro
+cp /mnt/c/Users/lestercubi/Downloads/cubi_gyro_0.5.3/gyro_diag_server.py ./
+cp /mnt/c/Users/lestercubi/Downloads/cubi_gyro_0.5.3/test_gyro_diag_server.py ./
+cp /mnt/c/Users/lestercubi/Downloads/cubi_gyro_0.5.3/gyro_diag_export.py ./
+cp /mnt/c/Users/lestercubi/Downloads/cubi_gyro_0.5.3/gyro_diag_config_private.json ./
+chmod 600 gyro_diag_config_private.json
+python3 -m unittest -v test_gyro_diag_server.py
+python3 gyro_diag_server.py --config ./gyro_diag_config_private.json --data-dir ./gyro-data
+此視窗保持執行；只監聽 localhost:18082，另開視窗操作後續步驟。
+若先前已有此服務，不要啟動第二個副本；先比較檔案並備份。
+
+四 新增專用 Funnel 路徑
+在 Windows PowerShell 執行，只新增診斷路徑，不更動既有根路徑：
+& 'C:\Program Files\Tailscale\tailscale.exe' funnel --bg --set-path=/diagnostics/gyro http://127.0.0.1:18082/diagnostics/gyro
+& 'C:\Program Files\Tailscale\tailscale.exe' funnel status
+公開網址固定為 https://lestercubi.tailbd3f34.ts.net/diagnostics/gyro。
+目標 URL 也帶 /diagnostics/gyro，避免代理裁掉前綴後落到錯誤路徑。
+如果當地 Tailscale 版本不接受此用法，先回報狀態，不要重設原轉送。
+18081 管理頁及 token 不公開；原 firmware 下載與 ADAS 接收必須仍可使用。
+
+五 檢查入口
+GET 回 404 是正常，這不是網頁，沒有公開資料查詢頁。
+未帶 token 的 POST 應回 401；帶 token、但無效 JSON 應回 400。
+本機測試使用的假資料只留在臨時測試目錄，不會混入正式 gyro-data。
+如需外網帶 token 的完整測試，另用臨時診斷接收器驗證或明確標記為測試；不要把虛構行駛數據當成巴士回報。
+
+六 上架韌體
+確認原 server 已啟用 --firmware-dir，下載資料夾通常是 ~/mobileye-server/firmware。
+cp /mnt/c/Users/lestercubi/Downloads/cubi_gyro_0.5.3/mobileye_wifi_0.5.3.bin ~/mobileye-server/firmware/
+如已有同名檔先比對 SHA256，不同時不要直接覆蓋。
+sha256sum ~/mobileye-server/firmware/mobileye_wifi_0.5.3.bin
+網址：https://lestercubi.tailbd3f34.ts.net/firmware/mobileye_wifi_0.5.3.bin
+外網下載須 HTTP200、固定 Content-Length、無轉址／chunked／壓縮，大小與 SHA256 相同。
+完成後回報接收服務及下載網址，由原韌體管理端另外產生指定 MAC 的 OTA 簽章。
+這次不要自行觸發 OTA；不要改成由 Cubi 回覆 OTA，現有裝置只接受斗立主站指令。
+
+七 更新後觀察
+設備每約20秒上傳一批診斷，獨立於原兩站上傳週期；HTTPS傳輸與網路狀況會影響間隔。
+即使沒有 0x703，仍會回報 frames=0，能區別沒有 GYRO 與設備完全沒上線。
+日誌：~/mobileye-gyro/gyro-data/gyro.jsonl，每檔5MB，最多保留10份輪替舊檔。
+統計為本次開機累計，boot_id 隨重啟更換。samples 為最近一批最多384筆原始資料。
+無離線歷史補傳、失敗不重試；超過容量保留最新資料，dropped_samples 會累計。
+如果只有401：檢查 private JSON 是否與交付包一致，不要把 token 貼到公開對話。
+如果沒有任何收件：查設備連網、是否0.5.3、MAC、Funnel及診斷程序是否持續運行。
+
+八 轉出 CSV 比對轉彎
+cd ~/mobileye-gyro
+python3 gyro_diag_export.py gyro-data/gyro.jsonl EAL-3587-gyro.csv
+CSV 有每筆台北時間、原始CAN、單軸deg/s、鄰近車速、方向燈原始狀態。
+方向燈只是原始位元；老版神盾文件沒有定義可用旗標，不能看到0就認定未打燈。
+last_x_dps 是最近有效值，不一定是當下值；應一併看 fresh、原始資料及時間。
+不能將這一軸直接稱 yaw，須與已知左右轉時間核對後才確認。
+
+位置輔助
+Bus+ 或大臺北公車可查公車動態，只適合對照大致路段；不要假設等同每筆CAN的時間與位置。
+較精確對照可讓測試人員隨車用 Android GPSLogger 記錄 GPX，建議目標1秒一點，匯出後依時間比對。
+實際定位頻率與精度依手機、背景權限和環境而定。確認手機自動校時，勿讓駕駛行駛中操作。
+此韌體不內建 GPS、不抓取公車動態、不上傳經緯度。
+
+驗收後另行設定服務自動啟動，先檢查既有機制，避免建立重複程序。
+測試結束可移除單一路徑：
+& 'C:\Program Files\Tailscale\tailscale.exe' funnel --https=443 --set-path=/diagnostics/gyro off
+移除後仍須確認原根路徑／firmware下載正常。韌體未移除診斷功能前會持續嘗試、失敗直接丟棄。
+
+官方參考
+https://tailscale.com/docs/reference/tailscale-cli/funnel
+https://gpslogger.app/
+https://play.google.com/store/apps/details?id=hearsilent.busplus

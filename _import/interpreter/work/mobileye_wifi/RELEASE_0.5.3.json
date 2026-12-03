@@ -1,0 +1,12 @@
+{
+  "version": "0.5.3",
+  "project": "mobileye_wifi",
+  "target_chip": "esp32s3",
+  "size": 1154672,
+  "sha256": "8273ae67d51fa6db5b5cd79a8b59307b2cdaf30e968b6b6fff440f4a680b1e5c",
+  "intended_url": "https://lestercubi.tailbd3f34.ts.net/firmware/mobileye_wifi_0.5.3.bin",
+  "diagnostic_mac": "28:84:85:56:8A:EC",
+  "test_vehicle": "EAL-3587",
+  "deployment_status": "compiled_host_tests_only_not_deployed",
+  "note": "Release metadata only, not a signed OTA command. Upload URL has not been provisioned or verified."
+}

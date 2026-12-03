@@ -1,0 +1,77 @@
+Mobileye Wi-Fi 0.5.4 駕駛行為候選版
+2026-10-30
+
+一 只新增三項功能
+急加速：HARSH_ACCEL_M／HARSH_ACCEL_H，中級 >=1.5、重級 >=2.5 m/s²，持續0.3秒。
+急減速：HARSH_DECEL_M／HARSH_DECEL_H，減速度大小中級 >=2.0、重級 >=3.0 m/s²，持續0.3秒。
+急轉彎：HARSH_TURN，不分級，估算側向加速度絕對值 >1.0 m/s²，車速至少10km/h，持續0.5秒。
+不新增轉彎未打方向燈，原LDW_LEFT／LDW_RIGHT保持不變。
+名稱表示觀察到的加減速或轉彎強度，不判定踩煞車、違規或駕駛責任。
+
+二 GYRO 實車確認前的開關
+急加速與急減速預設啟用。急轉彎程式已加入，但 turn_axis_confirmed 預設false。
+ME6／神盾的0x703只定義單軸，須先與已知轉彎比對，確認這一軸可作yaw。
+確認後透過斗立回覆turn_axis_confirmed=true即可啟用，不用再次更新韌體。
+缺GYRO、bit7=0、raw=0x8000、超過±180deg/s、車速無效或資料中斷，都不會製造急轉彎事件。
+
+三 算法與計次
+車速換算m/s，以最近1秒資料的實際接收時間作線性回歸，至少6筆且涵蓋0.8秒。
+車速或GYRO間隔超過300ms，停止跨缺口計算。已確認事件可在資料失效時結束；未確認候選不回報。
+單筆車速跳變若相當於超過15m/s²，視為不可靠資料並重建視窗，不用它推論乘客平順度。
+急加減速解除：其對應方向的加／減速度低於0.5m/s²，持續1秒。
+急轉彎解除：估算側向加速度低於啟用門檻的一半，持續1秒。
+同一個持續事件只送一次，結束後才送出；中級升重級只保留重級。
+start_time_ms為首次達觸發條件的樣本時間，不回推成攝影機內部精確動作起點。
+事件送出可能晚於開始時間：需等解除或資料失效，再等原各站上傳週期。
+連線中斷、停用上傳或參數變更時，放棄進行中的候選／事件，避免跨設定或跨離線拼接。
+新事件也沿用不補傳、不重送；無校時則start_time_ms=null。
+
+四 精簡 JSON
+新事件只包含code與start_time_ms，沒有count／ongoing／持續秒數：
+{"code":"HARSH_ACCEL_M","start_time_ms":1793300000000}
+{"code":"HARSH_ACCEL_H","start_time_ms":1793300010000}
+{"code":"HARSH_DECEL_M","start_time_ms":1793300020000}
+{"code":"HARSH_DECEL_H","start_time_ms":1793300030000}
+{"code":"HARSH_TURN","start_time_ms":1793300040000}
+時間為格式示例，不是真實行車事件；同次不會同時送中級與重級。
+其餘adas.v2外層、取樣、心跳、原Mobileye警報格式不變。後台需允許上述5個新code。
+
+五 遠端參數
+只有目前設定的斗立matificial端點可以回覆最外層driving_behavior；CSBUS／Cubi無修改權。
+以下與sample_rate、diagno_rate並存；其version是行為設定獨立版本，不是外層config_version。
+首次新設定version用1，之後須大於設備已存行為版本；同版或舊版略過，省略欄位保留現值。
+錯誤、null、未知或重複欄位會整組拒絕，不部分套用。寫入失敗保留現值。
+範例只調門檻，不解除軸向確認鎖：
+{
+  "sample_rate": 60,
+  "diagno_rate": 300,
+  "driving_behavior": {
+    "version": 1,
+    "enabled": true,
+    "accel_medium_mps2": 1.5,
+    "accel_heavy_mps2": 2.5,
+    "decel_medium_mps2": 2.0,
+    "decel_heavy_mps2": 3.0,
+    "turn_threshold_mps2": 1.0,
+    "turn_min_speed_kph": 10,
+    "turn_axis_confirmed": false
+  }
+}
+實車軸向確認後，改以更高版本回覆：
+{"driving_behavior":{"version":2,"turn_axis_confirmed":true}}
+enabled=false可關閉三項行為判斷，不停用原Mobileye警報。
+限制：加減速度門檻至少0.1、重級必須大於中級且至多10；轉彎門檻0.2至8；最低車速整數3至100。
+進行中的行為狀態會於新設定套用時清除，不將前後兩套門檻混算。
+區網管理GET /api/config可讀driving_behavior；帶原認證與CSRF的POST /api/config可單獨送此物件。
+網頁尚未新增對應表單，建議由斗立回覆調整。Cubi的GYRO診斷包也會附目前行為設定供核對。
+
+六 設定與診斷保留
+新參數另存NVS的adas_drive，原adas_cfg／AP密碼／兩站網址／車號／舊事件遮罩不變。
+EV_COUNT和舊事件數值不變，避免新增代碼令舊設定無效。分區表、OTA公鑰不變。
+保留0.5.3針對EAL-3587／28:84:85:56:8A:EC的Cubi診斷，其他MAC不會傳第三站診斷。
+若Cubi尚未架設接收器，會失敗丟棄，原兩站仍照常處理。診斷token不提交Git。
+
+七 發版狀態
+只製作與編譯候選版，不自動上架、不產生簽章、不觸發OTA。
+本次主機回歸與韌體編譯不等於實車測試通過。先桌上CAN模擬，再測試車正常行駛比對。
+不要為測試而刻意製造急加減速或急轉；正式事件門檻仍須實車校正。

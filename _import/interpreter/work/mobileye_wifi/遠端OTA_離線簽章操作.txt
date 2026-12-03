@@ -1,0 +1,45 @@
+ADAS 遠端OTA 離線簽章（僅供韌體管理者，不交付私鑰）
+日期2026-10-14，版本0.5.1
+
+現行0.5.1已遠端更新成功，下一次target version須高於0.5.1，sequence須高於各設備最高值。--expires-minutes最大1440（24小時）；下載檔驗證後才簽章，不提交私鑰或具時效的單機指令。下方舊版範例為歷史參考。
+
+現有簽章工具：D:\esp\mobileye_wifi\tools\ota_sign.py
+私鑰：D:\esp\mobileye_ota_keys\signing_private.pem
+公鑰：D:\esp\mobileye_wifi\main\ota_public_key.pem（已嵌入0.4.0）
+已生成RSA-3072金鑰；Windows私鑰檔權限限目前使用者及SYSTEM。
+請另行保存在受保護的離線備份；不要上傳Git、後台、Email或放在網頁下載目錄。
+工具不覆蓋既有金鑰。未來建置不可任意重新生成金鑰，否則既有裝置無法驗證。
+執行環境需Python及cryptography。本機可用Codex bundled Python；一般環境先安裝cryptography。
+
+發版流程：
+1. 建置比装置新、至少0.4.0的mobileye_wifi.bin。
+2. 先桌上驗證本版、停車維護流程與rollback。
+3. 把確定的.bin提供給斗立／受信任HTTPS下載站；同一URL檔案不可在簽章後更換。
+4. 每台MAC採用大於ota_status.sequence的序號，確認停車維護再簽章。
+5. 只交付工具產生的ota JSON給斗立，原樣回覆該MAC。
+
+簽章命令示意（在D:\esp\mobileye_wifi；請替換真實韌體路徑、URL、序號、MAC）：
+
+python tools\ota_sign.py --private-key D:\esp\mobileye_ota_keys\signing_private.pem --firmware releases\0.4.1\mobileye_wifi.bin --command-id release_041_car001 --sequence 1 --target-mac 28:84:85:56:8A:EC --url https://www.matificial.com/firmware/mobileye_wifi_0.4.1.bin --expires-minutes 60 --maintenance --output ota_car001.json
+
+工具自動讀.bin的版本、大小、SHA256並簽章。--maintenance代表操作員明確授權維護更新。
+expires-minutes為1..1440；到期要重新簽章並使用新序號。多台車每台MAC／序號／指令分別簽章。
+本次0.4.0需先由現場網頁安裝；其後第一次遠端更新應為0.4.1或更新版。
+不要用示意JSON補填signature；不要讓斗立自行改已簽章的欄位。
+
+簽章文字規格（ASCII，LF換行，最後保留LF）：
+ADAS-OTA-V1
+command_id
+sequence十進位整數
+target_mac
+version
+url
+size十進位整數
+sha256小寫64字元
+expires_time_ms十進位整數
+1
+
+以上是依序填入值，不是JSON序列化。1代表maintenance=true。
+RSA-3072 PKCS#1 v1.5 + SHA256，簽章384 bytes，再以Base64輸出512字元。
+
+新網域、公鑰輪換、移轉私鑰保管或全車隊推送，需另外規劃；本版不開放遠端更改下載白名單或公鑰。

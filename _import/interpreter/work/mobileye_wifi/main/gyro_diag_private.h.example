@@ -1,0 +1,3 @@
+#pragma once
+// Provision a random 32-byte hex token locally. Never commit the real token.
+#define GYRO_DIAG_TOKEN ""

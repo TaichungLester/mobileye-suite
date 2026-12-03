@@ -1,0 +1,33 @@
+{
+  "schema_version": "adas.v1",
+  "mac": "AA:BB:CC:DD:EE:FF",
+  "message_type": "batch",
+  "config_version": 7,
+  "sent_time_ms": null,
+  "data": [
+    {
+      "event_id": "AA:BB:CC:DD:EE:FF-FEDCBA9876543210-1",
+      "version": 2,
+      "code": "FCW",
+      "config_version": 7,
+      "time_valid": false,
+      "time_source": "server_received_time",
+      "start_time_ms": null,
+      "last_seen_time_ms": null,
+      "source_can_id": "0x700",
+      "ongoing": false,
+      "end_reason": "cleared",
+      "end_time_ms": null,
+      "measurement_type": "count",
+      "count": 1,
+      "start_uptime_ms": 10000,
+      "last_seen_uptime_ms": 13000,
+      "speed_kph": 40,
+      "headway_valid": false,
+      "headway_sec": null,
+      "estimated_distance_m": null,
+      "can_valid_mask": 31,
+      "fault_bits": 0
+    }
+  ]
+}
