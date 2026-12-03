@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- No user data needs to be backed up: connection state and received
+         text are session-only and are not persisted to disk. -->
+</full-backup-content>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/lineText"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="1dp"
+    android:fontFamily="monospace"
+    android:textIsSelectable="true"
+    android:textAppearance="?attr/textAppearanceBodySmall"
+    android:textSize="12sp"
+    android:textColor="?attr/colorOnSurface"
+    tools:text="Sensor value: 1024"
+    xmlns:tools="http://schemas.android.com/tools" />

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobileye藍芽接收終端機</string>
+
+    <string name="label_paired_devices">已配對裝置</string>
+    <string name="label_nearby_devices">附近未配對裝置</string>
+    <string name="label_received_data">接收資料</string>
+    <string name="tab_bluetooth_connection">藍牙連線</string>
+    <string name="tab_warning_dashboard">警示狀態</string>
+    <string name="tab_warning_stats">警示統計</string>
+    <string name="section_warnings">警示 (CAN 0x700 / 0x610 / 0x620 / 0x630)</string>
+    <string name="section_warning_stats">警示發生次數</string>
+    <string name="hint_warning_stats">同一警示 0.5 秒內再次出現視為同一次；持續出現（例如連續 5 秒）也只算一次，警示中斷超過 0.5 秒後再次出現才會重新累計。</string>
+    <string name="label_total">總計</string>
+    <string name="stats_pedestrian_front_dz">行人(前) DZ</string>
+    <string name="stats_pedestrian_front_pcw">行人(前) PCW</string>
+    <string name="stats_pcw_front_side_dz">行人(前側) DZ</string>
+    <string name="stats_pcw_front_side_pcw">行人(前側) PCW</string>
+    <string name="stats_pcw_rear_left_dz">行人(左後) DZ</string>
+    <string name="stats_pcw_rear_left_pcw">行人(左後) PCW</string>
+    <string name="stats_pcw_rear_right_dz">行人(右後) DZ</string>
+    <string name="stats_pcw_rear_right_pcw">行人(右後) PCW</string>
+    <string name="action_reset_stats">重設統計</string>
+    <string name="hint_merge_gap_seconds">合併間隔(秒)</string>
+    <string name="hint_continuous_cap_seconds">連續上限(秒)</string>
+    <string name="action_apply">套用</string>
+    <string name="error_invalid_thresholds">請輸入有效的數字（合併間隔 0.1–60 秒、連續上限 0.5–300 秒）</string>
+    <string name="section_vehicle_info">車輛資訊 (CAN 0x760)</string>
+    <string name="section_camera_reception">攝影機 CAN 訊號接收狀態</string>
+    <string name="format_camera_status_610">0x610(左後)\n%1$s</string>
+    <string name="format_camera_status_620">0x620(右後)\n%1$s</string>
+    <string name="format_camera_status_630">0x630(前側)\n%1$s</string>
+    <string name="status_signal_received">已接收</string>
+    <string name="status_signal_not_received">未接收</string>
+    <string name="label_pcw_front">行人(前)</string>
+    <string name="label_fcw">前方碰撞</string>
+    <string name="label_headway">車距</string>
+    <string name="label_ldw_left">車道偏移(左)</string>
+    <string name="label_ldw_right">車道偏移(右)</string>
+    <string name="label_pcw_front_side">行人(前側)</string>
+    <string name="label_pcw_rear_left">行人(左後)</string>
+    <string name="label_pcw_rear_right">行人(右後)</string>
+    <string name="placeholder_dash">–</string>
+    <string name="format_headway_seconds">%.1f</string>
+    <string name="format_speed_kmh">車速：%1$d km/h</string>
+    <string name="format_speed_unavailable">車速：–</string>
+    <string name="format_turn_signal">方向燈：%1$s</string>
+    <string name="turn_signal_none">無</string>
+    <string name="turn_signal_left">左</string>
+    <string name="turn_signal_right">右</string>
+    <string name="turn_signal_both">左右同時</string>
+    <string name="format_diagnostics">Error code：%1$s　Tamper alert：%2$s　Failsafe：%3$s　Maintenance：%4$s</string>
+    <string name="presence_yes">有</string>
+    <string name="presence_no">無</string>
+    <string name="error_status_normal">正常</string>
+    <string name="error_status_present">異常</string>
+
+    <string name="empty_paired_devices">尚無已配對裝置</string>
+    <string name="empty_nearby_devices">尚未掃描到裝置，請點擊「掃描裝置」</string>
+
+    <string name="action_scan">掃描裝置</string>
+    <string name="action_pair">配對</string>
+    <string name="action_unpair">取消配對</string>
+    <string name="action_disconnect">中斷連線</string>
+    <string name="action_connect">連線</string>
+    <string name="action_cancel_connection">取消連線</string>
+    <string name="status_connecting_short">連線中…</string>
+    <string name="format_rssi">訊號：%1$d dBm</string>
+    <string name="rssi_unavailable">訊號：–</string>
+    <string name="action_clear">清除</string>
+    <string name="display_mode_ascii">ASCII</string>
+    <string name="display_mode_hex">HEX</string>
+    <string name="action_enable_bluetooth">開啟藍牙</string>
+    <string name="action_refresh_paired_devices">重新整理已配對裝置</string>
+
+    <string name="status_paired">已配對</string>
+    <string name="status_not_paired">未配對</string>
+    <string name="status_bonding">配對中…</string>
+
+    <string name="status_bluetooth_not_supported">此裝置不支援藍牙</string>
+    <string name="status_bluetooth_disabled">藍牙狀態：未開啟</string>
+    <string name="status_bluetooth_enabled">藍牙狀態：已開啟</string>
+
+    <string name="status_disconnected">連線狀態：未連線</string>
+    <string name="status_connecting">連線狀態：連線中 - %1$s</string>
+    <string name="status_connected">連線狀態：已連線 - %1$s (%2$s)</string>
+    <string name="status_connection_lost">連線狀態：連線中斷 - %1$s</string>
+    <string name="status_connection_failed">連線狀態：連線失敗 - %1$s（%2$s）</string>
+
+    <string name="unknown_device_name">未知裝置</string>
+
+    <string name="error_bluetooth_disabled">請先開啟藍牙</string>
+    <string name="error_bluetooth_not_supported">此裝置不支援藍牙功能</string>
+    <string name="error_permission_denied">未取得藍牙權限，部分功能無法使用，請至系統設定開啟權限</string>
+    <string name="error_missing_permission">缺少藍牙操作所需權限</string>
+    <string name="error_scan_failed">掃描啟動失敗，請確認藍牙已開啟並已授予權限</string>
+    <string name="error_location_disabled">此 Android 版本掃描藍牙裝置需開啟系統「定位服務」總開關，App 本身不會讀取您的位置</string>
+    <string name="error_pair_failed">與 %1$s 配對失敗</string>
+    <string name="error_not_paired">裝置尚未配對，請先配對後再連線</string>
+    <string name="event_pair_succeeded">已與 %1$s 配對成功</string>
+    <string name="event_unpair_succeeded">已取消與 %1$s 的配對</string>
+    <string name="error_unpair_failed">取消配對失敗，請至系統藍牙設定手動取消</string>
+
+    <string name="action_about">關於</string>
+    <string name="about_title">關於此 App</string>
+    <string name="about_message">%1$s\n版本 %2$s\n\n公司：艾德斯科技股份有限公司\n作者：Lester\n用途：測試用\n建立日期：%3$s</string>
+    <string name="about_created_date">2026-07-26</string>
+    <string name="action_ok">確定</string>
+</resources>
