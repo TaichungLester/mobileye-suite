@@ -1,3 +1,5 @@
+> 原 `avas-can` repo 的 README，路徑已改成 mobileye-suite 的結構。
+
 # AVAS / Mobileye CAN — 車載低速警示音與 ADAS 資料單元
 
 港區貨櫃牽引車用的兩個相關產品，共用同一套 ESP32-S3 硬體基礎。
@@ -13,13 +15,13 @@
 
 ```
 firmware/
-  avas_v3/              量產版（模組配線：VP230 + 藍色 TTL485）
-  avas_v3_waveshare/    Waveshare ESP32-S3-RS485-CAN 板版
-docs/
+  avas-v3/              量產版（模組配線：VP230 + 藍色 TTL485）
+  avas-v3-waveshare/    Waveshare ESP32-S3-RS485-CAN 板版
+docs/avas/
   avas_v3/              接線、BOM、交接文件
   mobileye_unit/        硬體架構、接線、review brief
-pcb/                    AVAS v3 carrier board（KiCad）
-tools/
+hardware/avas-pcb/      AVAS v3 carrier board（KiCad）
+tools/avas/
   log_can.py/.bat       現場 CAN 紀錄工具（自動找板子、存檔）
 ```
 
@@ -27,7 +29,17 @@ tools/
 
 ## 兩個韌體版本的差異
 
-**邏輯完全相同，只有腳位與 sdkconfig 不同。**
+**原本的設計是邏輯完全相同，只有腳位與 sdkconfig 不同。**
+
+> ⚠️ **目前實際上不同步（2026-12-03 整合時發現）**：`avas-v3`（量產版）停在 `3.0.0`，
+> 以下三個實車修正只進了 `avas-v3-waveshare`（`3.1.0`），量產版都還沒有：
+>
+> 1. XCMG 車速抖動造成喇叭行為不可預測（2026-08-28）
+> 2. 靜音指令遺失後一直停不下來 → 靜音改成每 `STOP_REPEAT_MS` 重送（2026-08-28）
+> 3. 喇叭偶爾整段不播 → 播放改為閉迴路：補送 + 每秒查詢狀態（3.1.0，2026-09-24）
+>
+> 移植前要先確認：量產版的藍色 TTL485 模組是**自動方向**，而 3.1.0 的閉迴路需要讀回喇叭回覆，
+> 要先確認這個模組能收到回覆。詳細差異見 `git diff --no-index firmware/avas-v3/main firmware/avas-v3-waveshare/main`。
 
 | | `avas_v3`（量產） | `avas_v3_waveshare` |
 |---|---|---|
@@ -41,7 +53,7 @@ tools/
 
 > ★ **DE 從 16 改成 21 是必須的** —— GPIO16 在 Waveshare 板上是 CAN RX，
 > 沿用舊值會讓 ESP32 輸出對打隔離器輸出（推挽對衝，會傷硬體）。
-> 詳見 `firmware/avas_v3_waveshare/README_WAVESHARE.md`。
+> 詳見 `firmware/avas-v3-waveshare/README_WAVESHARE.md`。
 
 ---
 
@@ -96,5 +108,5 @@ tools\log_can.bat
 - 第三方軟體與驅動（GCANTools、艾智威配置工具）
 - 音檔（`avas_sounds/`，85MB）與 3D 模型
 
-需要引用時，用**我們自己整理的摘要**（例如 `docs/mobileye_unit/HW_ARCH.md §3`），不放原件。
+需要引用時，用**我們自己整理的摘要**（例如 `docs/avas/mobileye_unit/HW_ARCH.md §3`），不放原件。
 原始資料留在 Google Drive 專案資料夾。

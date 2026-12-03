@@ -6,7 +6,7 @@ Speed goes into 0x760 byte2, yaw into 0x703 bytes1-2 (raw = deg/s / -0.00875).
   python tools/fisheye/build_me6_frames.py [path/to/ME6MOIS.log]
 
 me6_frames.h is written to shared/ and then copied into each sketch folder
-(see sync_me6_frames.py). The log defaults to ME6MOIS.log next to the repo.
+(see tools/sync_shared.py). The log defaults to ME6MOIS.log next to the repo.
 """
 import re, sys, collections, statistics, pathlib, subprocess
 HERE = pathlib.Path(__file__).resolve().parent
@@ -87,4 +87,4 @@ while True:
 print("ME6 burst order:", " ".join(f"0x{i:03X}" for i, _ in burst))
 print("MOIS group     :", " ".join(f"0x{i:03X}" for i, _ in groups["MOIS_27ms"]))
 print("unattributed   :", " ".join(f"0x{i:03X}({per:.0f}ms)" for i, _, per in groups["OTHER"]))
-subprocess.run([sys.executable, str(HERE / "sync_me6_frames.py")], check=True)
+subprocess.run([sys.executable, str(ROOT / "tools" / "sync_shared.py")], check=True)

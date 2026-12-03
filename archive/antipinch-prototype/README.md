@@ -1,6 +1,6 @@
 # MOIS + 二代防夾 → 後台 閘道 (ESP32-S3 RS485/CAN)
 
-> **已停用的原型。** 正式版改為 [../../antipinch_wifi](../../antipinch_wifi/README.md)，後台改用兩站 HTTPS adas.v2，不用 MQTT。這裡保留 MOIS SAI-623N UART 解析與 CRC 表誤植分析供日後參考。
+> **已停用的原型。** 正式版改為 [firmware/antipinch-wifi](../../firmware/antipinch-wifi/README.md)，後台改用兩站 HTTPS adas.v2，不用 MQTT。這裡保留 MOIS SAI-623N UART 解析與 CRC 表誤植分析供日後參考。
 
 ## 架構
 

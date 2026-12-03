@@ -36,7 +36,7 @@ a JB **Slave** port (it never transmits on the Master port).
 - `esp32_canbridge/` – single-CAN sniffer + emulator with serial commands (bench tool).
 - `esp32_canbridge2/` – dual-CAN version for Waveshare ESP32-S3-CAN-2CH: CAN1 = JB CAN-A,
   CAN2 (XL2515) reads the vehicle CAN (RAC-700 message 0x0CFF0C22) for real speed.
-- `tools/fisheye/build_me6_frames.py` – parses a CAN log of a real master and regenerates `shared/me6_frames.h` and copies it into each sketch (`tools/fisheye/sync_me6_frames.py`)
+- `tools/fisheye/build_me6_frames.py` – parses a CAN log of a real master and regenerates `shared/me6_frames.h` and copies it into each sketch (`tools/sync_shared.py`)
   (burst table + recorded gyro sequence). `tools/fisheye/me6_replay.py` – python-can replay for PC + USB-CAN.
 - `tools/fisheye/can_logger.py` – PC-side logger / live table for the serial sniffer output.
 
