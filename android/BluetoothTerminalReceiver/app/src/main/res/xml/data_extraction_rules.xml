@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- No user data needs to be backed up: connection state and received
+             text are session-only and are not persisted to disk. -->
+    </cloud-backup>
+</data-extraction-rules>

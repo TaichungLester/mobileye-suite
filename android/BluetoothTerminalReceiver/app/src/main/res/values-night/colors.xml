@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="md_primary">#9ECAFF</color>
+    <color name="md_on_primary">#003258</color>
+    <color name="md_primary_container">#00497D</color>
+    <color name="md_on_primary_container">#D1E4FF</color>
+
+    <color name="md_secondary">#BBC7DB</color>
+    <color name="md_on_secondary">#253140</color>
+    <color name="md_secondary_container">#3B4858</color>
+    <color name="md_on_secondary_container">#D7E3F7</color>
+
+    <color name="md_tertiary">#D6BEE4</color>
+    <color name="md_on_tertiary">#3B2948</color>
+    <color name="md_tertiary_container">#523F5F</color>
+    <color name="md_on_tertiary_container">#F2DAFF</color>
+
+    <color name="md_error">#FFB4AB</color>
+    <color name="md_on_error">#690005</color>
+    <color name="md_error_container">#93000A</color>
+    <color name="md_on_error_container">#FFDAD6</color>
+
+    <color name="md_background">#1A1C1E</color>
+    <color name="md_on_background">#E2E2E6</color>
+    <color name="md_surface">#1A1C1E</color>
+    <color name="md_on_surface">#E2E2E6</color>
+    <color name="md_surface_variant">#43474E</color>
+    <color name="md_on_surface_variant">#C3C7CF</color>
+    <color name="md_outline">#8D9199</color>
+    <color name="md_outline_variant">#43474E</color>
+
+    <color name="status_connected">#6DD58C</color>
+    <color name="status_error">#FFB4AB</color>
+    <color name="status_neutral">#C3C7CF</color>
+
+    <color name="me_pcw_danger_zone">#FFCA28</color>
+    <color name="me_pcw_person_present">#81C784</color>
+    <color name="me_tsr_ring_active">#FFB4AB</color>
+    <color name="me_tsr_ring_inactive">#8D9199</color>
+    <color name="me_badge_inactive_fill">#43474E</color>
+    <color name="me_tsr_text_active">#1A1C1E</color>
+    <color name="me_tsr_text_inactive">#C3C7CF</color>
+    <color name="me_label_text">#C3C7CF</color>
+</resources>

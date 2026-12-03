@@ -44,6 +44,6 @@ def test_build_can_obj_rejects_bad_input():
         raise AssertionError(f"accepted {args}")
 
 
-def test_me6_frames_copies_in_sync():
-    result = subprocess.run([sys.executable, str(TOOLS / "fisheye" / "sync_me6_frames.py"), "--check"])
-    assert result.returncode == 0, "run: python tools/fisheye/sync_me6_frames.py"
+def test_shared_copies_in_sync():
+    result = subprocess.run([sys.executable, str(TOOLS / "sync_shared.py"), "--check"])
+    assert result.returncode == 0, "run: python tools/sync_shared.py"

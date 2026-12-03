@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tools:
+    name: Python tools, server and shared/ sync
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest cantools python-can pyserial
+      - name: tools/tests (shared modules, shared/ copies in sync)
+        run: python -m pytest -q tools/tests
+      - name: ME8 Output Monitor
+        working-directory: tools/me8_monitor
+        run: python -m pytest -q
+      - name: Cubi receiver server
+        working-directory: server
+        run: python -m pytest -q
+
+  firmware-host-tests:
+    name: Firmware host-side tests (gcc, Node, Python)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cJSON
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libcjson-dev
+      - name: interpreter-wifi C tests
+        run: bash firmware/interpreter-wifi/tests/run_host_tests.sh
+      - name: antipinch-wifi C tests
+        run: bash firmware/antipinch-wifi/tests/run_host_tests.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: interpreter-wifi setup page tests
+        working-directory: firmware/interpreter-wifi/tests
+        run: |
+          node test_admin_page.cjs
+          node test_setup_page.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: interpreter-wifi OTA signing (Python signer checked by the C parser)
+        working-directory: firmware/interpreter-wifi/tests
+        run: |
+          pip install pytest cryptography
+          # test_ota_sign.py runs this binary; the name matches the Windows build.
+          gcc -std=c11 -D_GNU_SOURCE -I /usr/include/cjson -o test_remote_ota_policy.exe test_remote_ota_policy.c -lcjson -lm
+          python -m pytest -q test_ota_sign.py

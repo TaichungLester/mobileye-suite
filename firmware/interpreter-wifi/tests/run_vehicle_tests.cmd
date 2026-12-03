@@ -54,3 +54,19 @@ cl /nologo /std:c11 /W3 test_engine.c ..\main\event_engine.c /Fe:test_engine.exe
 if errorlevel 1 exit /b 1
 test_engine.exe
 if errorlevel 1 exit /b 1
+cl /nologo /std:c11 /W4 test_ap_access.c /Fe:test_ap_access.exe
+if errorlevel 1 exit /b 1
+test_ap_access.exe
+if errorlevel 1 exit /b 1
+cl /nologo /std:c11 /W4 /I stubs test_led.c /Fe:test_led.exe
+if errorlevel 1 exit /b 1
+test_led.exe
+if errorlevel 1 exit /b 1
+cl /nologo /std:c11 /W4 /I C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON test_metrics.c C:\Espressif\frameworks\esp-idf-v5.3.1\components\json\cJSON\cJSON.c /Fe:test_metrics.exe
+if errorlevel 1 exit /b 1
+test_metrics.exe
+if errorlevel 1 exit /b 1
+cl /nologo /std:c11 /W3 test_gyro_diag_core.c /Fe:test_gyro_diag_core.exe
+if errorlevel 1 exit /b 1
+test_gyro_diag_core.exe
+if errorlevel 1 exit /b 1

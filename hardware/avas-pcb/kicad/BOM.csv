@@ -1,0 +1,20 @@
+Reference,Qty,Value,Footprint,Populate,Notes
+U1,1,ESP32-S3-DevKitC-1 N16R8,2x22 2.54mm socket,TBD verify,副廠實物量測後鎖定排距與板長
+U2,1,XL1509-5.0 module 22x17mm,4-pin module,TBD verify,孔位依實物
+U3,1,CJMCU/WCMCU-230 VP230 module,1x6 2.54mm,TBD verify,3.3V
+U4,1,Blue TTL-RS485 protected module,custom module,TBD verify,5V; GPIO17 to TXD direct
+D1,1,SR560 5A 60V,DO-201AD,YES,反接保護
+R6,1,1k,0805,YES,狀態 LED
+R7,1,1k,0805,YES,5V 電源 LED
+LED1,1,Green LED,0805,YES,GPIO15
+LED2,1,Red LED,0805,YES,5V power
+R8,1,120R,1206,DNP,CAN termination option
+R9,1,120R,1206,DNP,RS485 termination option
+D2,1,CAN dual TVS,SOT-23,DNP,Footprint pinout must match selected TVS
+J1,1,2P 5.08mm pluggable terminal with flange,THT,TBD select PN,24V input
+J2,1,3P 5.08mm pluggable terminal with flange,THT,TBD select PN,CAN input
+J3,1,4P 5.08mm pluggable terminal with flange,THT,TBD select PN,Speaker power and RS485
+J4,1,2P 5.08mm pluggable terminal with flange,THT,TBD select PN,Mobileye 5V
+TP1 TP2 TP3 TP4 TP5,5,1mm plated test point,THT,YES,+24V +5V +3V3 RS485_TX GND
+H1 H2 H3 H4,4,M3 mounting hole,NPTH 3.2mm,TBD enclosure,Must match enclosure pillars
+
