@@ -36,9 +36,9 @@ a JB **Slave** port (it never transmits on the Master port).
 - `esp32_canbridge/` – single-CAN sniffer + emulator with serial commands (bench tool).
 - `esp32_canbridge2/` – dual-CAN version for Waveshare ESP32-S3-CAN-2CH: CAN1 = JB CAN-A,
   CAN2 (XL2515) reads the vehicle CAN (RAC-700 message 0x0CFF0C22) for real speed.
-- `build_me6_frames.py` – parses a CAN log of a real master and regenerates `me6_frames.h`
-  (burst table + recorded gyro sequence). `me6_replay.py` – python-can replay for PC + USB-CAN.
-- `pc/can_logger.py` – PC-side logger / live table for the serial sniffer output.
+- `tools/fisheye/build_me6_frames.py` – parses a CAN log of a real master and regenerates `shared/me6_frames.h` and copies it into each sketch (`tools/fisheye/sync_me6_frames.py`)
+  (burst table + recorded gyro sequence). `tools/fisheye/me6_replay.py` – python-can replay for PC + USB-CAN.
+- `tools/fisheye/can_logger.py` – PC-side logger / live table for the serial sniffer output.
 
 ## Side display command 0x1FF (measured on the bench)
 
@@ -78,7 +78,7 @@ it the CAN-A bus does not work at all (kit and JB both see nothing).
 ESP32-S3-CAN-2CH: CAN2 (XL2515) goes to the vehicle CAN, listen-only. On the vehicle the other ECUs provide ACKs and
 termination. On the bench with only a USB-CAN tool on CAN2, enable the CAN2 120 R jumper (or the tool's own) and turn on
 "bench ACK" (web UI or serial `A 1`), otherwise the tool gets no ACK and retransmits the same frame forever.
-`pc/gcan_vehicle_sim.py` sends RAC-700 / J1939 CCVS / WSI speed from a GCAN USBCAN-II (RAC-700 bus = 250 kbps).
+`tools/fisheye/gcan_vehicle_sim.py` sends RAC-700 / J1939 CCVS / WSI speed from a GCAN USBCAN-II (RAC-700 bus = 250 kbps).
 
 ## Build / flash
 
