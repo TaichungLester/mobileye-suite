@@ -1,0 +1,84 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADAS 防夾閘道設定</title><style>body{font:16px system-ui;max-width:640px;margin:32px auto;padding:16px;background:#f5f7fa;color:#142638}section{background:white;padding:20px;border-radius:12px;margin-bottom:18px}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:10px;box-sizing:border-box;width:100%}button{background:#15578a;color:white;border:0;border-radius:6px;margin:8px 0}small{color:#566}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<h1>ADAS 防夾閘道設定</h1><p id="status">讀取中…</p>
+<section><h2>區網管理</h2><p id="lan_access"></p><small>同一個Wi-Fi登入即可管理，不用按BOOT。帳號固定admin；管理密碼和Wi-Fi密碼分開。HTTP不加密，只用可信區網，不要對外開放80埠。部分手機熱點會隔離裝置，可能無法互相連線。</small>
+<label>目前管理密碼<input id="admin_old_password" type="password" maxlength="64" autocomplete="current-password"></label>
+<label>新管理密碼<input id="admin_new_password" type="password" maxlength="64" autocomplete="new-password"></label>
+<label>再次輸入新密碼<input id="admin_confirm_password" type="password" maxlength="64" autocomplete="new-password"></label>
+<button id="save_admin_password" disabled>修改管理密碼</button><small>10到64 UTF-8 bytes，修改後重新整理並以新密碼登入。BOOT只開AP，不清除或繞過管理密碼。</small></section>
+<section><h2>車上 Wi-Fi</h2><button id="scan">搜尋 Wi-Fi</button><select id="networks"><option>請先搜尋</option></select>
+<label>AP 名稱<input id="ssid" maxlength="32" autocomplete="off"></label><label>AP 密碼<input id="password" type="password" maxlength="63" autocomplete="new-password"></label>
+<button id="connect">測試連線並保存</button><small>連線成功才保存。測試約40秒；失敗會保留原設定。熱點維持開啟直到重新開機。</small></section>
+<section><h2>車號設定</h2><label>車號或車牌<input id="vehicle_no" maxlength="32" autocomplete="off"></label><small>最多32 UTF-8 bytes；留空清除。新事件使用新車號，持續中與離線舊事件保留原值。斗立主站也可回傳設定。</small><button id="save_vehicle" disabled>保存車號</button></section>
+<section><h2>傳送設定</h2><label>主站上傳秒數<input id="primary_upload_interval_sec" type="number" min="5" max="3600"></label><label>副站上傳秒數<input id="secondary_upload_interval_sec" type="number" min="5" max="3600"></label><small>兩站獨立窗口；同事件只留最新版本，不同事件保留。斗立主站可回傳兩站間隔。斷網與失敗不補傳。</small>
+<label>心跳秒數<input id="heartbeat_interval_sec" type="number" min="30" max="3600"></label>
+<label><input id="upload_enabled" type="checkbox" style="width:auto">啟用上傳（測試時可關閉）</label>
+<button id="save">保存傳送設定</button></section>
+<section><h2>後台網址</h2>
+<label>主站網址（primary_url）<input id="primary_url" type="url" maxlength="191" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://..."></label>
+<label>副站網址（secondary_url）<input id="secondary_url" type="url" maxlength="191" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://..."></label>
+<small>兩站都須填完整 HTTPS 接收網址，最多191 bytes。Cubi 須包含 /ingest/密鑰；請勿分享完整網址截圖。主站可回傳遠端參數，副站回傳參數會忽略。保存後待送資料會使用新網址；此處不會測試網址是否能收到資料。</small>
+<button id="save_urls" disabled>保存後台網址</button></section>
+<section><h2>韌體更新</h2><p id="firmware_info">讀取版本中…</p>
+<label>選擇應用程式韌體<input id="firmware_file" type="file" accept=".bin,application/octet-stream"></label>
+<small>只使用提供給 Waveshare ESP32-S3-RS485-CAN 的 antipinch_wifi.bin（防夾閘道），不可用 bootloader.bin、合併映像或其他開發板韌體。可從同一區網或模組設定Wi-Fi登入後操作，不需要外網。請停車、維持供電，更新重啟時會暫停 CAN／上傳且不補傳。檔案完整性檢查不等於數位簽章認證，只能使用可信來源檔案。</small>
+<button id="upload_firmware" disabled>上傳韌體並重新啟動</button><progress id="ota_progress" value="0" max="100" style="width:100%"></progress>
+<p id="ota_message" role="status"></p><small>成功後等待至少30秒自檢，再從區網網址登入確認版本；IP若改變可用.local名稱或路由器裝置列表查詢。BOOT設定AP保留作救援入口。原本Wi-Fi／後台及管理密碼會保留。</small></section>
+<section><h2>遠端韌體更新</h2>
+<label><input id="remote_ota_enabled" type="checkbox" style="width:auto">允許斗立簽章維護更新（預設關閉）</label>
+<small>只接受指定本機MAC、有效期限內及序號遞增的簽章指令，下載來源限定斗立／Cubi。不以車速0判定安全；啟用前須安排停車維護，請斗立僅在確認停車、持續供電時發出maintenance指令。下載失敗不自動重試。私鑰不交給後台。</small>
+<button id="save_remote_ota" disabled>保存遠端更新授權</button><p id="remote_ota_status"></p></section>
+<p id="message" role="status"></p>
+<script>
+let token='',otaMax=0,uploading=false,management_paused=false;const $=id=>document.getElementById(id);const fields=['primary_upload_interval_sec','secondary_upload_interval_sec','heartbeat_interval_sec'];const urlFields=['primary_url','secondary_url'];
+async function call(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(body)}:{});if(!r.ok)throw Error(await r.text());return r.json();}
+function managementInfo(c){
+ $('lan_access').textContent='區網網址：'+(c.management_lan_url||'尚未連線')+'｜名稱：http://'+(c.management_hostname||'adas-xxxxxx')+'.local/｜'+(c.management_default_password?'目前使用預設管理密碼':'管理密碼已設定');
+ $('save_admin_password').disabled=uploading||management_paused||!!c.ota_busy;
+}
+async function load(){const c=await call('/api/config');token=c.setup_token;$('status').textContent=`裝置 ${c.mac}｜Wi-Fi ${c.connected?'已連線':'未連線'}｜待送 ${c.pending_primary}/${c.pending_secondary}｜校時 ${c.time_valid?'完成':'未完成'}｜設定測試 ${c.wifi_test_result}`;otaMax=c.ota_max_bytes||0;$('firmware_info').textContent=`目前版本 ${c.firmware_version||'未知'}｜檔案上限 ${otaMax} bytes`;$('upload_firmware').disabled=uploading||!token||!otaMax||c.testing||c.ota_busy;$('remote_ota_status').textContent=c.remote_ota?`遠端授權 ${c.remote_ota.enabled?'啟用':'關閉'}｜${c.remote_ota.state}｜序號 ${c.remote_ota.sequence}｜${c.remote_ota.error||''}`:'目前版本無遠端更新';$('save_remote_ota').disabled=uploading||!c.remote_ota;return c;}
+load().then(c=>{managementInfo(c);$('ssid').value=c.ssid;$('vehicle_no').value=c.vehicle_no||'';fields.forEach(f=>$(f).value=c[f]);urlFields.forEach(f=>$(f).value=c[f]);$('upload_enabled').checked=c.upload_enabled;$('remote_ota_enabled').checked=!!c.remote_ota?.enabled;$('save_urls').disabled=false;$('save_vehicle').disabled=false;}).catch(e=>$('message').textContent=e.message);
+$('save_vehicle').onclick=async()=>{const b=$('save_vehicle');try{const v=$('vehicle_no').value.trim();if(new TextEncoder().encode(v).length>32||/[\x00-\x1f\x7f]/.test(v))throw Error('車號最多32 UTF-8 bytes，不可含控制字元');b.disabled=true;const saved=await call('/api/config',{vehicle_no:v});$('vehicle_no').value=saved.vehicle_no||'';$('message').textContent='車號已保存，新事件開始使用';}catch(e){$('message').textContent=e.message;}finally{b.disabled=false;}};
+$('scan').onclick=async()=>{
+ $('scan').disabled=true;$('message').textContent='搜尋中，請稍候…';
+ try{
+  const list=await call('/api/scan');if(!Array.isArray(list))throw new Error('搜尋回覆異常，請重試或手動輸入 AP 名稱。');
+  const visible=list.filter(a=>typeof a.ssid==='string'&&a.ssid.length>0);
+  $('networks').replaceChildren();
+  visible.forEach(a=>{const o=document.createElement('option');o.value=a.ssid;o.textContent=`${a.ssid} (${a.rssi} dBm)`;$('networks').append(o);});
+  if(visible.length){$('ssid').value=visible[0].ssid;$('message').textContent=`找到 ${visible.length} 個 Wi-Fi，請選擇 AP。`;}
+  else {const o=document.createElement('option');o.value='';o.textContent='未找到可顯示名稱的 Wi-Fi';$('networks').append(o);$('message').textContent='沒有搜尋到可顯示名稱的 2.4 GHz Wi-Fi；可直接輸入 AP 名稱與密碼。';}
+ }catch(e){$('message').textContent='搜尋失敗：'+e.message+'；可重試或直接輸入 AP 名稱與密碼。';}
+ finally{$('scan').disabled=false;}
+};
+$('networks').onchange=()=>$('ssid').value=$('networks').value;
+$('connect').onclick=async()=>{try{await call('/api/wifi',{ssid:$('ssid').value,password:$('password').value});$('password').value='';$('message').textContent='測試中，請查看上方連線狀態。';}catch(e){$('message').textContent=e.message;}};
+$('save').onclick=async()=>{try{const c={upload_enabled:$('upload_enabled').checked};fields.forEach(f=>c[f]=Number($(f).value));await call('/api/config',c);$('message').textContent='傳送設定已保存';}catch(e){$('message').textContent=e.message;}};
+$('save_urls').onclick=async()=>{const button=$('save_urls');try{const c={};for(const f of urlFields){const value=$(f).value.trim();let u;try{u=new URL(value);}catch{throw Error('請填寫完整 HTTPS 接收網址');}if(!value.startsWith('https://')||/\s/.test(value)||u.protocol!=='https:'||!u.hostname||u.username||u.password||u.hash||new TextEncoder().encode(value).length>191)throw Error('網址須為 HTTPS、最多191 bytes，不可含空白、帳密或 #片段');c[f]=value;}button.disabled=true;const saved=await call('/api/config',c);urlFields.forEach(f=>$(f).value=saved[f]);$('message').textContent='後台網址已保存；未測試上傳結果，請另外確認收件。';}catch(e){$('message').textContent=e.message;}finally{button.disabled=false;}};
+$('save_remote_ota').onclick=async()=>{const enabled=$('remote_ota_enabled').checked;if(enabled&&!confirm('啟用後，斗立可用已簽章的維護指令重啟更新此裝置。請先安排停車與穩定供電，是否啟用？'))return;try{const r=await call('/api/remote-ota',{enabled});$('remote_ota_enabled').checked=r.enabled;$('message').textContent=r.enabled?'遠端更新授權已啟用':'遠端更新授權已關閉';}catch(e){$('message').textContent=e.message;}};
+$('save_admin_password').onclick=async()=>{
+ const old=$('admin_old_password').value,next=$('admin_new_password').value,again=$('admin_confirm_password').value;
+ try{
+  const n=new TextEncoder().encode(next).length;
+  if(n<10||n>64||/[\x00-\x1f\x7f]/.test(next)||next!==again)throw Error('新密碼需10到64 UTF-8 bytes、不可含控制字元，且兩次輸入相同');
+  if(!confirm('修改後需重新整理並使用新密碼登入，是否保存？'))return;
+  await call('/api/admin/password',{old_password:old,new_password:next});
+  management_paused=true;token='';['scan','connect','save','save_vehicle','save_urls','upload_firmware','save_remote_ota','save_admin_password'].forEach(id=>$(id).disabled=true);$('message').textContent='管理密碼已更新，請重新整理並以新密碼登入';
+ }catch(e){$('message').textContent=e.message;}
+ finally{['admin_old_password','admin_new_password','admin_confirm_password'].forEach(id=>$(id).value='');}
+};
+$('upload_firmware').onclick=()=>{
+ if(uploading)return;
+ const file=$('firmware_file').files?.[0];
+ if(!file||!file.name.toLowerCase().endsWith('.bin')||file.size<288||file.size>otaMax){$('ota_message').textContent='請選擇正確的 .bin，檔案不可為空或超過上限';return;}
+ if(!confirm('確認使用可信來源韌體？請停車並維持供電。更新完成會重新啟動，期間 CAN／上傳會中斷。'))return;
+ uploading=true;const ids=['scan','connect','save','save_vehicle','save_urls','upload_firmware','firmware_file','save_remote_ota','save_admin_password'];ids.forEach(id=>$(id).disabled=true);$('ota_progress').value=0;
+ const fail=text=>{uploading=false;ids.forEach(id=>$(id).disabled=false);$('ota_message').textContent=text;};
+ const xhr=new XMLHttpRequest();xhr.open('POST','/api/firmware');xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.setRequestHeader('X-Setup-Token',token);xhr.timeout=150000;
+ xhr.upload.onprogress=e=>{if(e.lengthComputable){$('ota_progress').value=Math.round(e.loaded/e.total*100);$('ota_message').textContent=`上傳 ${$('ota_progress').value}%（尚未代表驗證完成）`;}};
+ xhr.onload=()=>{let response;try{response=JSON.parse(xhr.responseText);}catch{}if(xhr.status===200&&response?.ok===true&&response?.rebooting===true){$('ota_progress').value=100;$('ota_message').textContent='韌體驗證成功，模組正在重新啟動。等待至少30秒後重新連線確認版本。';}else fail(xhr.responseText||`更新失敗 HTTP ${xhr.status}`);};
+ xhr.onerror=()=>fail('連線中斷，結果未知。不要立即重傳，請重新連線確認目前版本。');xhr.ontimeout=()=>fail('等待逾時，结果未知。請重新連線確認目前版本。');
+ $('ota_message').textContent='開始上傳，請勿斷電或離開此頁';xhr.send(file);
+};
+setInterval(()=>{if(!uploading&&!management_paused)load().then(managementInfo).catch(()=>{});},3000);
+</script></html>

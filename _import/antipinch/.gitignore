@@ -1,0 +1,12 @@
+# PlatformIO 原型
+prototype/**/.pio/
+prototype/**/.vscode/
+
+# OS / IDE
+.vs/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# MOIS 錄製工具的紀錄檔
+tools/mois_capture/logs/
